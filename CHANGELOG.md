@@ -2,7 +2,7 @@
 
 ## 1.0.1 (2026-12-06)
 
-Update package description and PyPI installation README notes.
+Update package description, PyPI project URLs/classifiers, and expand PyPI README documentation.
 
 ## 1.0.0 (2026-12-06)
 

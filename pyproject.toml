@@ -10,13 +10,37 @@ requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 readme = "README.md"
+keywords = [
+  "corevelos",
+  "sandbox",
+  "microvm",
+  "vm",
+  "code-interpreter",
+  "ai-agents",
+  "sdk",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
 dependencies = [
   "requests>=2.31",
   "websocket-client>=1.7",
 ]
 
 [project.urls]
+Homepage = "https://corevelos.com"
+Documentation = "https://corevelos.com/docs/sdk-cli"
 Repository = "https://github.com/Corevelos/corevelos-sdk-python"
+Issues = "https://github.com/Corevelos/corevelos-sdk-python/issues"
+Changelog = "https://github.com/Corevelos/corevelos-sdk-python/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
