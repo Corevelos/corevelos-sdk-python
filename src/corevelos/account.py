@@ -200,7 +200,7 @@ class Snapshots:
 
 class Billing:
     """The metered-usage surfaces: account, rate card, usage, intervals,
-    estimate, payment history."""
+    estimate."""
 
     def __init__(self, client: CorevelosClient) -> None:
         self._client = client
@@ -281,17 +281,6 @@ class Billing:
         """The one-call live picture a dashboard header needs: account, plan,
         usage, gate."""
         return self._client.request("/api/v1/billing/estimate")
-
-    def list_payments(
-        self, *, limit: Optional[int] = None, cursor: Optional[str] = None
-    ) -> dict[str, Any]:
-        """Payment history visible to a billing session, matching the current API."""
-        query: dict[str, Any] = {}
-        if limit is not None:
-            query["limit"] = limit
-        if cursor is not None:
-            query["cursor"] = cursor
-        return self._client.request("/api/v1/billing/payments", query=query)
 
 
 class Keys:

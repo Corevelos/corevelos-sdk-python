@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/Shujaatali786/corevelos-sdk-python"
+Repository = "https://github.com/Corevelos/corevelos-sdk-python"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

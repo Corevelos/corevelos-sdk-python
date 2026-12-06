@@ -4,7 +4,7 @@ from threading import Thread
 
 import pytest
 
-from corevelos import CorevelosApiError, CorevelosClient, Sandbox
+from corevelos import Billing, CorevelosApiError, CorevelosClient, Sandbox
 
 
 def test_fixture_contract_and_transport():
@@ -48,6 +48,7 @@ def test_fixture_contract_and_transport():
                 CorevelosClient("http://example.test")
             assert [entry[0] for entry in calls] == ["/api/v1/sandboxes", "/api/v1/sandboxes/fixture-vm", "/redirect"]
             assert all(entry[1] == "Bearer dummy-token" for entry in calls)
+            assert not hasattr(Billing, "list_payments")
         finally:
             server.shutdown()
             thread.join(timeout=5)

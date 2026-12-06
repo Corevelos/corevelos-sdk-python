@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-expected='Shujaatali786/corevelos-sdk-python'
+expected='Corevelos/corevelos-sdk-python'
 
 matches_origin() {
   case "$1" in
