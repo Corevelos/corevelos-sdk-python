@@ -1,7 +1,8 @@
 # Corevelos Python SDK
 
-Use the Corevelos API from Python 3.10 or later. From a source checkout, run `python -m pip install ".[dev]"` and `python -m pytest`.
-The planned PyPI package name is `corevelos`.
+Official Python SDK for Corevelos — manage fast and secure VMs, commands, files, terminals, and more. Requires Python 3.10 or later.
+
+Install from PyPI with `pip install corevelos` (or from a source checkout, run `python -m pip install ".[dev]"` and `python -m pytest`).
 
 Set `COREVELOS_API_KEY` in your environment. The default API origin is `https://api.corevelos.com`.
 Pass `api_base_url` or set `COREVELOS_API_URL` for another trusted deployment.

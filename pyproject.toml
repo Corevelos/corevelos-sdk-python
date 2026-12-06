@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "corevelos"
-version = "1.0.0"
-description = "Corevelos SDK — the E2B-flavored Python client for the Corevelos control plane: sandboxes, commands, files, and interactive terminals behind one env var, COREVELOS_API_KEY."
+version = "1.0.1"
+description = "Official Python SDK for Corevelos — manage fast and secure VMs, commands, files, terminals, and more."
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
