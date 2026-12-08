@@ -13,8 +13,9 @@ from __future__ import annotations
 import json
 import re
 from typing import Any, Mapping, Optional
+from urllib.parse import quote
 
-import requests
+import httpx
 
 from ._client import DEFAULT_BASE_URL, CorevelosClient, CorevelosContractError, _api_error
 
@@ -349,10 +350,61 @@ def get_health(api_base_url: Optional[str] = None) -> dict[str, Any]:
     import os
 
     base = (api_base_url or os.environ.get("COREVELOS_API_URL") or DEFAULT_BASE_URL).rstrip("/")
-    response = requests.get(f"{base}/health", timeout=60.0)
-    parsed = json.loads(response.text) if response.text else None
-    if not response.ok:
-        raise _api_error(response, "/health", parsed)
-    if not isinstance(parsed, dict) or "status" not in parsed:
-        raise CorevelosContractError("Response from /health is missing documented key(s): status", "/health")
-    return parsed
+    with CorevelosClient(base) as client:
+        return client.request("/health", required=("status",)) or {}
+
+
+class Tenants:
+    """Lightweight per-tenant (``metadata.tenant_id``) quotas and metered attribution under one project."""
+
+    def __init__(self, client: CorevelosClient) -> None:
+        self._client = client
+
+    def list(self, project_id: str) -> dict[str, Any]:
+        return self._client.request(
+            f"/api/v1/projects/{quote(project_id, safe='')}/tenants",
+            required=("projectId", "tenants"),
+        )
+
+    def upsert_quota(
+        self,
+        project_id: str,
+        tenant_id: str,
+        *,
+        max_running_sandboxes: Optional[int] = ...,  # type: ignore[assignment]
+        max_paused_sandboxes: Optional[int] = ...,  # type: ignore[assignment]
+        spend_cap_micros: Optional[int] = ...,  # type: ignore[assignment]
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if max_running_sandboxes is not ...:
+            body["maxRunningSandboxes"] = max_running_sandboxes
+        if max_paused_sandboxes is not ...:
+            body["maxPausedSandboxes"] = max_paused_sandboxes
+        if spend_cap_micros is not ...:
+            body["spendCapMicros"] = spend_cap_micros
+        return self._client.request(
+            f"/api/v1/projects/{quote(project_id, safe='')}/tenants/{quote(tenant_id, safe='')}/quota",
+            required=("projectId", "tenantId", "status"),
+            method="PUT",
+            body=body,
+        )
+
+    def get_usage(self, project_id: str, tenant_id: str) -> dict[str, Any]:
+        return self._client.request(
+            f"/api/v1/projects/{quote(project_id, safe='')}/tenants/{quote(tenant_id, safe='')}/usage",
+            required=("projectId", "tenantId", "status", "spendMicros"),
+        )
+
+    def unpause(self, project_id: str, tenant_id: str) -> dict[str, Any]:
+        return self._client.request(
+            f"/api/v1/projects/{quote(project_id, safe='')}/tenants/{quote(tenant_id, safe='')}/unpause",
+            required=("projectId", "tenantId", "status"),
+            method="POST",
+        )
+
+    def delete_quota(self, project_id: str, tenant_id: str) -> dict[str, Any]:
+        return self._client.request(
+            f"/api/v1/projects/{quote(project_id, safe='')}/tenants/{quote(tenant_id, safe='')}/quota",
+            required=("deleted",),
+            method="DELETE",
+        )

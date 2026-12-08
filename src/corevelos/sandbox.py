@@ -15,6 +15,7 @@ the REST API returned.
 from __future__ import annotations
 
 from typing import Any, Callable, Iterator, Mapping, Optional
+import uuid
 
 from ._client import CorevelosApiError, CorevelosClient, CorevelosContractError
 from ._modules import Commands, Files, Pty
@@ -26,6 +27,19 @@ NEVER_TIMEOUT = -1
 
 def _sandbox_path(sandbox_id: str, suffix: str = "") -> str:
     return f"{_API}/{sandbox_id}{suffix}"
+
+
+def _serialize_metadata_filter(
+    metadata: Optional[Mapping[str, str]] = None,
+    label: Optional[str] = None,
+) -> Optional[str]:
+    parts: list[str] = []
+    if label:
+        parts.append(label)
+    if metadata:
+        for k, v in metadata.items():
+            parts.append(f"{k}={v}")
+    return ",".join(parts) if parts else None
 
 
 class Sandbox:
@@ -86,6 +100,8 @@ class Sandbox:
         envs: Optional[Mapping[str, str]] = None,
         network: Optional[Mapping[str, Any]] = None,
         volume_mounts: Optional[list[Mapping[str, Any]]] = None,
+        cpu: Optional[int] = None,
+        memory: Optional[int] = None,
         backend: Optional[str] = None,
         restart_policy: Optional[str] = None,
         restart_backoff: Optional[Mapping[str, Any]] = None,
@@ -93,6 +109,8 @@ class Sandbox:
         auto_pause_memory: Optional[bool] = None,
         auto_pause: Optional[bool] = None,
         auto_resume: Optional[bool] = None,
+        idle_timeout_seconds: Optional[int] = None,
+        paused_ttl_seconds: Optional[int] = None,
         exposure: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         **client_options: Any,
@@ -130,6 +148,10 @@ class Sandbox:
             body["network"] = dict(network)
         if volume_mounts is not None:
             body["volumeMounts"] = list(volume_mounts)
+        if cpu is not None:
+            body["cpu"] = cpu
+        if memory is not None:
+            body["memory"] = memory
         for field, value in {"backend": backend, "restartPolicy": restart_policy, "restartBackoff": restart_backoff,
                              "livenessProbe": liveness_probe, "autoPauseMemory": auto_pause_memory}.items():
             if value is not None:
@@ -138,16 +160,19 @@ class Sandbox:
             body["autoPause"] = auto_pause
         if auto_resume is not None:
             body["autoResume"] = auto_resume
+        if idle_timeout_seconds is not None:
+            body["idleTimeoutSeconds"] = idle_timeout_seconds
+        if paused_ttl_seconds is not None:
+            body["pausedTtlSeconds"] = paused_ttl_seconds
         if exposure is not None:
             body["exposure"] = exposure
+        idem = idempotency_key if idempotency_key is not None else f"cv-py-{uuid.uuid4()}"
         sandbox = connection.request(
             _API,
             required=("sandboxId",),
             method="POST",
             body=body,
-            # A header, not a body field: the key must not change the body the
-            # control plane fingerprints it against.
-            extra_headers=None if idempotency_key is None else {"Idempotency-Key": idempotency_key},
+            extra_headers={"Idempotency-Key": idem},
         )
         return Sandbox(
             sandbox["sandboxId"],
@@ -158,31 +183,110 @@ class Sandbox:
         )
 
     @staticmethod
-    def connect(sandbox_id: str, **client_options: Any) -> "Sandbox":
+    def connect(
+        sandbox_id: str,
+        *,
+        client: Optional[CorevelosClient] = None,
+        **client_options: Any,
+    ) -> "Sandbox":
         """A handle to an existing sandbox. Nothing is verified until the first call."""
-        return Sandbox(sandbox_id, CorevelosClient(**client_options))
+        return Sandbox(sandbox_id, client if client is not None else CorevelosClient(**client_options))
 
     @staticmethod
     def list(
         *,
+        client: Optional[CorevelosClient] = None,
+        project_id: Optional[str] = None,
+        limit: Optional[int] = None,
         state: Optional[str] = None,
+        metadata: Optional[Mapping[str, str]] = None,
         label: Optional[str] = None,
         next_token: Optional[str] = None,
         **client_options: Any,
     ) -> dict[str, Any]:
         """List this credential's sandboxes, as a page: ``{"sandboxes": [...],
-        "nextToken": ...}``. ``label`` is the SDK's name for the service's
-        ``metadata`` filter — the expression grammar (``key=value,key=value``)
-        is the service's own."""
-        connection = CorevelosClient(**client_options)
+        "nextToken": ...}``. Pass ``metadata={"run_id": "..."}`` or a ``label``
+        expression (``key=value,key=value``)."""
+        connection = client if client is not None else CorevelosClient(**client_options)
         query: dict[str, Any] = {}
+        if project_id is not None:
+            query["projectId"] = project_id
+        if limit is not None:
+            query["limit"] = limit
         if state is not None:
             query["state"] = state
-        if label is not None:
-            query["metadata"] = label
+        meta_expr = _serialize_metadata_filter(metadata, label)
+        if meta_expr is not None:
+            query["metadata"] = meta_expr
         if next_token is not None:
             query["nextToken"] = next_token
         return connection.request(_API, required=("sandboxes",), query=query)
+
+    @staticmethod
+    def bulk_kill(
+        *,
+        metadata: Mapping[str, str],
+        client: Optional[CorevelosClient] = None,
+        project_id: Optional[str] = None,
+        state: Optional[str] = None,
+        dry_run: bool = False,
+        limit: int = 500,
+        **client_options: Any,
+    ) -> dict[str, Any]:
+        """Bulk-terminate all accessible non-hosted sandboxes matching ALL metadata key-value pairs."""
+        connection = client if client is not None else CorevelosClient(**client_options)
+        body: dict[str, Any] = {
+            "metadata": dict(metadata),
+            "dryRun": dry_run,
+            "limit": limit,
+        }
+        if project_id is not None:
+            body["projectId"] = project_id
+        if state is not None:
+            body["state"] = state
+        return connection.request(
+            f"{_API}/bulk-kill",
+            required=("matched", "killed", "sandboxIds", "failed", "dryRun"),
+            method="POST",
+            body=body,
+            retryable=True,
+        )
+
+    @staticmethod
+    def get_quota_summary(
+        *,
+        client: Optional[CorevelosClient] = None,
+        **client_options: Any,
+    ) -> dict[str, Any]:
+        """Live workspace concurrency counts, tier ceilings, and estimated hourly burn rate."""
+        connection = client if client is not None else CorevelosClient(**client_options)
+        return connection.request(
+            f"{_API}/summary",
+            required=("running", "paused", "maxActiveMachines", "burnRateMicrosPerHour"),
+        )
+
+    @staticmethod
+    def list_groups(
+        *,
+        group_by: str = "run_id",
+        client: Optional[CorevelosClient] = None,
+        project_id: Optional[str] = None,
+        state: Optional[str] = None,
+        limit: int = 50,
+        **client_options: Any,
+    ) -> dict[str, Any]:
+        """Group accessible sandboxes by a neutral metadata key (default ``run_id``)."""
+        connection = client if client is not None else CorevelosClient(**client_options)
+        query: dict[str, Any] = {"groupBy": group_by, "limit": limit}
+        if project_id is not None:
+            query["projectId"] = project_id
+        if state is not None:
+            query["state"] = state
+        return connection.request(
+            f"{_API}/groups",
+            required=("groupBy", "groups", "availableKeys", "totalSandboxes"),
+            query=query,
+        )
 
     # ── reads ────────────────────────────────────────────────────────────────
 
@@ -403,7 +507,23 @@ class Sandbox:
             raise ValueError("port must be 1–65535")
         return self.client.request(_sandbox_path(self.sandbox_id, f"/exposed-ports/{port}"), required=("endpoint",))
 
-    def create_snapshot(self, *, name: Optional[str] = None, mode: Optional[str] = None, backend: Optional[str] = None) -> dict[str, Any]:
+    def attach_volume(self, volume_id: str, path: str, *, read_only: bool = False) -> None:
+        """Hot-attach an owned persistent volume to this running sandbox over virtiofs."""
+        self.client.request(
+            _sandbox_path(self.sandbox_id, "/volumes"),
+            method="POST",
+            body={"volumeId": volume_id, "path": path, "readOnly": read_only},
+            expect_empty=True,
+        )
+
+    def create_snapshot(
+        self,
+        *,
+        name: Optional[str] = None,
+        mode: Optional[str] = None,
+        backend: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+    ) -> dict[str, Any]:
         """Snapshot the whole MicroVM — memory, processes, tmpfs, disk — in
         place. The snapshot outlives this sandbox and this SDK: delete it
         through ``Snapshots`` once nothing references it, or it keeps occupying
@@ -413,6 +533,8 @@ class Sandbox:
             body["mode"] = mode
         if backend is not None:
             body["backend"] = backend
+        if ttl_seconds is not None:
+            body["ttlSeconds"] = ttl_seconds
         return self.client.request(
             _sandbox_path(self.sandbox_id, "/snapshots"),
             required=("snapshotId",),
@@ -529,18 +651,57 @@ class Sandbox:
         assert self.domain is not None  # refreshed by get_preview_info
         return f"{port}-{self.sandbox_id}.{self.domain}"
 
-    def get_preview_url(
-        self, port: int, *, path: Optional[str] = None, scheme: str = "https"
-    ) -> str:
-        """One shareable preview URL: ``https://{port}-{sandboxId}.{domain}/{path}``.
+    def create_preview_token(
+        self, port: int, *, ttl_seconds: int = 900
+    ) -> dict[str, Any]:
+        """Mint a short-lived signed preview token bound strictly to ``(sandboxId, port)``."""
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/preview-token"),
+            required=("sandboxId", "port", "token", "url", "expiresAt"),
+            method="POST",
+            body={"port": port, "ttlSeconds": ttl_seconds},
+        )
 
-        ``path`` is everything after the host, including a leading ``/`` —
-        pass ``/index.html``, not ``index.html``, because the proxy forwards
-        it verbatim. The URL alone reaches the port only when exposure is
-        public; a restricted sandbox answers 403 until the request also
-        carries the token (header ``e2b-traffic-access-token``) — see
-        ``get_preview_info``.
+    def create_scoped_token(
+        self,
+        *,
+        scopes: list[str],
+        ttl_seconds: int = 900,
+        allowed_ports: Optional[list[int]] = None,
+    ) -> dict[str, Any]:
+        """Mint a short-lived single-sandbox scoped browser token (``cvs_...``)."""
+        body: dict[str, Any] = {"scopes": list(scopes), "ttlSeconds": ttl_seconds}
+        if allowed_ports is not None:
+            body["allowedPorts"] = list(allowed_ports)
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/tokens"),
+            required=("sandboxId", "token", "scopes", "expiresAt"),
+            method="POST",
+            body=body,
+        )
+
+    def get_preview_url(
+        self,
+        port: int,
+        *,
+        path: Optional[str] = None,
+        scheme: str = "https",
+        signed: bool = False,
+        ttl_seconds: int = 900,
+    ) -> str:
+        """One preview URL for ``port``.
+
+        Pass ``signed=True`` to mint a short-lived private per-port preview URL
+        supporting transparent wake-on-HTTP and WebSocket/HMR.
         """
+        if signed:
+            minted = self.create_preview_token(port, ttl_seconds=ttl_seconds)
+            url = str(minted["url"])
+            if not path or path == "/":
+                return url
+            base, sep, query = url.partition("?")
+            extra = path if path.startswith("/") else f"/{path}"
+            return f"{base.rstrip('/')}{extra}?{query}" if sep else f"{base.rstrip('/')}{extra}"
         host = self.get_host(port)
         return f"{scheme}://{host}{path or ''}"
 

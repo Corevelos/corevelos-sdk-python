@@ -1,9 +1,16 @@
 # Changelog
 
+## 1.1.0 (2026-12-08)
+
+- Added `AsyncCorevelosClient` and `AsyncSandbox` backed by pooled `httpx` (`max_connections=300`, `max_keepalive_connections=100`) with automatic jittered exponential backoff and `Retry-After` handling on transient `429`/`503` responses.
+- Added automatic `Idempotency-Key` generation on sandbox creates, plus `bulk_kill`, `get_quota_summary`, `list_groups`, and 200-row paginated metadata filtering.
+- Added multi-tenant sandbox primitives across both sync and async clients: `idle_timeout_seconds`, `paused_ttl_seconds`, `create_preview_token`, `get_preview_url(port, signed=True)`, `create_scoped_token`, `files.watch()` SSE streaming, and the `Tenants` resource client for per-tenant quotas and attribution.
+- Added runtime v0.9.0 parameters: post-restore `cpu`/`memory`, `max_cpu`/`max_memory`, `lifecycle` hooks, `inject_guest_agent`, and snapshot `ttl_seconds`.
+
 ## 1.0.1 (2026-12-06)
 
-Update package description, PyPI project URLs/classifiers, and expand PyPI README documentation.
+- Expanded package README and PyPI metadata.
 
 ## 1.0.0 (2026-12-06)
 
-Initial release with Sandbox, E2B facade, Templates, Volumes, Snapshots, Billing, Keys, Schedules, Webhooks, Auth, and Workspaces surfaces.
+- Initial release with Sandbox, E2B facade, Schedules, Webhooks, Templates, Volumes, Snapshots, Billing, and Keys surfaces.

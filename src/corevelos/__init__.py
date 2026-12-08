@@ -5,9 +5,10 @@ One env var, one class: ``COREVELOS_API_KEY`` in the environment (or
 from the console's API keys page; usage each key creates is billed to its
 account and attributed to it, key by key.
 """
-from ._client import CorevelosApiError, CorevelosClient, CorevelosContractError
-from .account import Billing, Keys, Snapshots, Templates, Volumes, get_health
+from ._client import AsyncCorevelosClient, CorevelosApiError, CorevelosClient, CorevelosContractError
+from .account import Billing, Keys, Snapshots, Templates, Tenants, Volumes, get_health
 from ._modules import Commands, Files, Pty
+from .async_sandbox import AsyncCommands, AsyncFiles, AsyncSandbox
 from .sandbox import NEVER_TIMEOUT, Sandbox
 from .schedules import Schedules
 from .webhooks import (
@@ -21,6 +22,10 @@ from .webhooks import (
 )
 
 __all__ = [
+    "AsyncCorevelosClient",
+    "AsyncSandbox",
+    "AsyncCommands",
+    "AsyncFiles",
     "CorevelosApiError",
     "CorevelosClient",
     "CorevelosContractError",
@@ -34,6 +39,7 @@ __all__ = [
     "Snapshots",
     "Billing",
     "Keys",
+    "Tenants",
     "Schedules",
     "Webhooks",
     "verify_webhook_signature",

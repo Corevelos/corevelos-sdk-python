@@ -1,0 +1,693 @@
+"""First-class async ``AsyncSandbox`` for high-concurrency evals and RL rollouts."""
+from __future__ import annotations
+
+from typing import Any, AsyncIterator, Mapping, Optional, Sequence
+import uuid
+
+from ._client import AsyncCorevelosClient, CorevelosApiError, CorevelosContractError
+from ._sse import FILE_WATCH_EVENT_KEYS, aiter_sse_events
+
+_API = "/api/v1/sandboxes"
+
+
+def _sandbox_path(sandbox_id: str, suffix: str = "") -> str:
+    return f"{_API}/{sandbox_id}{suffix}"
+
+
+def _serialize_metadata_filter(
+    metadata: Optional[Mapping[str, str]] = None,
+    label: Optional[str] = None,
+) -> Optional[str]:
+    parts: list[str] = []
+    if label:
+        parts.append(label)
+    if metadata:
+        for k, v in metadata.items():
+            parts.append(f"{k}={v}")
+    return ",".join(parts) if parts else None
+
+
+class AsyncCommands:
+    """Async command execution and background process control."""
+
+    def __init__(self, client: AsyncCorevelosClient, sandbox_id: str) -> None:
+        self._client = client
+        self._sandbox_id = sandbox_id
+
+    async def run(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        envs: Optional[Mapping[str, str]] = None,
+        timeout_ms: Optional[int] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"command": command, "background": False}
+        if cwd is not None:
+            body["cwd"] = cwd
+        if envs is not None:
+            body["envs"] = dict(envs)
+        if timeout_ms is not None:
+            body["timeoutMs"] = timeout_ms
+        return await self._client.request(
+            _sandbox_path(self._sandbox_id, "/commands"),
+            required=("stdout", "stderr", "exitCode"),
+            method="POST",
+            body=body,
+        )  # type: ignore[return-value]
+
+    async def start(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        envs: Optional[Mapping[str, str]] = None,
+        timeout_ms: Optional[int] = None,
+        stdin: bool = False,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"command": command, "background": True, "stdin": stdin}
+        if cwd is not None:
+            body["cwd"] = cwd
+        if envs is not None:
+            body["envs"] = dict(envs)
+        if timeout_ms is not None:
+            body["timeoutMs"] = timeout_ms
+        return await self._client.request(
+            _sandbox_path(self._sandbox_id, "/commands"),
+            required=("pid",),
+            method="POST",
+            body=body,
+        )  # type: ignore[return-value]
+
+    async def list(self) -> list[dict[str, Any]]:
+        result = await self._client.request(
+            _sandbox_path(self._sandbox_id, "/processes"), required=("processes",)
+        )
+        return result["processes"]  # type: ignore[index]
+
+    async def get_output(self, pid: int) -> dict[str, Any]:
+        return await self._client.request(
+            _sandbox_path(self._sandbox_id, f"/processes/{pid}/output"),
+            required=("pid", "running", "stdout", "stderr"),
+        )  # type: ignore[return-value]
+
+    async def send_stdin(self, pid: int, data: str = "", *, eof: bool = False) -> dict[str, Any]:
+        return await self._client.request(
+            _sandbox_path(self._sandbox_id, f"/processes/{pid}/stdin"),
+            required=("pid", "bytesWritten"),
+            method="POST",
+            body={"data": data, "eof": eof},
+        )  # type: ignore[return-value]
+
+    async def kill(self, pid: int) -> bool:
+        result = await self._client.request(
+            _sandbox_path(self._sandbox_id, f"/processes/{pid}"),
+            required=("killed",),
+            method="DELETE",
+        )
+        return bool(result["killed"])  # type: ignore[index]
+
+
+class AsyncFiles:
+    """Async guest filesystem operations."""
+
+    def __init__(self, client: AsyncCorevelosClient, sandbox_id: str) -> None:
+        self._client = client
+        self._sandbox_id = sandbox_id
+
+    async def read(self, path: str) -> str:
+        result = await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files"),
+            required=("content",),
+            query={"path": path},
+        )
+        return result["content"]  # type: ignore[index]
+
+    async def read_bytes(self, path: str, *, max_bytes: Optional[int] = None) -> bytes:
+        return await self._client.request_bytes(
+            _sandbox_path(self._sandbox_id, "/files/download"),
+            query={"path": path},
+            max_bytes=max_bytes,
+        )
+
+    async def write(self, path: str, content: str) -> dict[str, Any]:
+        return await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files"),
+            required=("path",),
+            method="POST",
+            body={"path": path, "content": content},
+        )  # type: ignore[return-value]
+
+    async def write_bytes(self, path: str, data: bytes) -> None:
+        await self._client.upload_bytes(
+            _sandbox_path(self._sandbox_id, "/files/upload"),
+            query={"path": path},
+            data=data,
+        )
+
+    async def list(self, path: str = "/", *, depth: Optional[int] = None) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {"path": path}
+        if depth is not None:
+            query["depth"] = depth
+        result = await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files/list"),
+            required=("entries",),
+            query=query,
+        )
+        return result["entries"]  # type: ignore[index]
+
+    async def get_info(self, path: str) -> dict[str, Any]:
+        return await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files/info"),
+            required=("name", "type", "path"),
+            query={"path": path},
+        )  # type: ignore[return-value]
+
+    async def exists(self, path: str) -> bool:
+        result = await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files/exists"),
+            required=("exists",),
+            query={"path": path},
+        )
+        return bool(result["exists"])  # type: ignore[index]
+
+    async def make_dir(self, path: str) -> bool:
+        result = await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files/mkdir"),
+            required=("created",),
+            method="POST",
+            body={"path": path},
+        )
+        return bool(result["created"])  # type: ignore[index]
+
+    async def rename(self, from_path: str, to_path: str) -> dict[str, Any]:
+        return await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files/move"),
+            required=("from", "to"),
+            method="POST",
+            body={"from": from_path, "to": to_path},
+        )  # type: ignore[return-value]
+
+    async def remove(self, path: str) -> None:
+        await self._client.request(
+            _sandbox_path(self._sandbox_id, "/files"),
+            method="DELETE",
+            query={"path": path},
+            expect_empty=True,
+        )
+
+    async def watch(
+        self,
+        path: str,
+        *,
+        recursive: bool = False,
+        poll_interval_ms: int = 1000,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Stream filesystem change events (``ready``, ``change``, ``heartbeat``, ``error``) via SSE."""
+        url_path = _sandbox_path(self._sandbox_id, "/files/watch")
+        response = await self._client.stream(
+            url_path,
+            query={
+                "path": path,
+                "recursive": "true" if recursive else "false",
+                "pollIntervalMs": poll_interval_ms,
+            },
+        )
+        try:
+            async for event in aiter_sse_events(
+                response,
+                path=url_path,
+                required_by_type=FILE_WATCH_EVENT_KEYS,
+                terminal=("error",),
+            ):
+                yield event
+        finally:
+            await response.aclose()
+
+
+class AsyncSandbox:
+    """Async handle to one Corevelos MicroVM sandbox.
+
+    Supports ``async with await AsyncSandbox.create(...) as sb:`` (automatically
+    kills on exit) as well as shared ``AsyncCorevelosClient`` connection pools
+    across 50–250+ concurrent tasks.
+    """
+
+    def __init__(
+        self,
+        sandbox_id: str,
+        client: AsyncCorevelosClient,
+        *,
+        traffic_access_token: Optional[str] = None,
+        domain: Optional[str] = None,
+        auto_pause: Optional[bool] = None,
+        forked_from: Optional[dict[str, Any]] = None,
+        owns_client: bool = False,
+    ) -> None:
+        self.sandbox_id = sandbox_id
+        self.client = client
+        self.traffic_access_token = traffic_access_token
+        self.domain = domain
+        self.auto_pause = auto_pause
+        self.forked_from = forked_from
+        self._owns_client = owns_client
+        self.commands = AsyncCommands(client, sandbox_id)
+        self.files = AsyncFiles(client, sandbox_id)
+
+    async def __aenter__(self) -> "AsyncSandbox":
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        try:
+            await self.kill()
+        finally:
+            if self._owns_client:
+                await self.client.aclose()
+
+    @staticmethod
+    async def create(
+        *,
+        client: Optional[AsyncCorevelosClient] = None,
+        template: Optional[str] = None,
+        timeout_seconds: Optional[int] = None,
+        metadata: Optional[Mapping[str, str]] = None,
+        project_id: Optional[str] = None,
+        envs: Optional[Mapping[str, str]] = None,
+        network: Optional[Mapping[str, Any]] = None,
+        volume_mounts: Optional[list[Mapping[str, Any]]] = None,
+        cpu: Optional[int] = None,
+        memory: Optional[int] = None,
+        backend: Optional[str] = None,
+        restart_policy: Optional[str] = None,
+        restart_backoff: Optional[Mapping[str, Any]] = None,
+        liveness_probe: Optional[Mapping[str, Any]] = None,
+        auto_pause_memory: Optional[bool] = None,
+        auto_pause: Optional[bool] = None,
+        auto_resume: Optional[bool] = None,
+        idle_timeout_seconds: Optional[int] = None,
+        paused_ttl_seconds: Optional[int] = None,
+        exposure: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        **client_options: Any,
+    ) -> "AsyncSandbox":
+        owns_client = client is None
+        connection = client if client is not None else AsyncCorevelosClient(**client_options)
+        body: dict[str, Any] = {}
+        if template is not None:
+            body["template"] = template
+        if timeout_seconds is not None:
+            body["timeoutSeconds"] = timeout_seconds
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
+        if project_id is not None:
+            body["projectId"] = project_id
+        if envs is not None:
+            body["envs"] = dict(envs)
+        if network is not None:
+            body["network"] = dict(network)
+        if volume_mounts is not None:
+            body["volumeMounts"] = list(volume_mounts)
+        if cpu is not None:
+            body["cpu"] = cpu
+        if memory is not None:
+            body["memory"] = memory
+        for field, value in {
+            "backend": backend,
+            "restartPolicy": restart_policy,
+            "restartBackoff": restart_backoff,
+            "livenessProbe": liveness_probe,
+            "autoPauseMemory": auto_pause_memory,
+        }.items():
+            if value is not None:
+                body[field] = value
+        if auto_pause is not None:
+            body["autoPause"] = auto_pause
+        if auto_resume is not None:
+            body["autoResume"] = auto_resume
+        if idle_timeout_seconds is not None:
+            body["idleTimeoutSeconds"] = idle_timeout_seconds
+        if paused_ttl_seconds is not None:
+            body["pausedTtlSeconds"] = paused_ttl_seconds
+        if exposure is not None:
+            body["exposure"] = exposure
+        # Auto-generate an Idempotency-Key when omitted so automatic 429/503 retries
+        # during high-concurrency bursts never double-boot a MicroVM.
+        idem = idempotency_key if idempotency_key is not None else f"cv-py-{uuid.uuid4()}"
+        try:
+            sandbox = await connection.request(
+                _API,
+                required=("sandboxId",),
+                method="POST",
+                body=body,
+                extra_headers={"Idempotency-Key": idem},
+            )
+        except Exception:
+            if owns_client:
+                await connection.aclose()
+            raise
+        assert sandbox is not None
+        return AsyncSandbox(
+            sandbox["sandboxId"],
+            connection,
+            traffic_access_token=sandbox.get("trafficAccessToken"),
+            domain=sandbox.get("domain"),
+            auto_pause=sandbox.get("autoPause"),
+            owns_client=owns_client,
+        )
+
+    @staticmethod
+    def connect(
+        sandbox_id: str,
+        *,
+        client: Optional[AsyncCorevelosClient] = None,
+        **client_options: Any,
+    ) -> "AsyncSandbox":
+        owns_client = client is None
+        connection = client if client is not None else AsyncCorevelosClient(**client_options)
+        return AsyncSandbox(sandbox_id, connection, owns_client=owns_client)
+
+    @staticmethod
+    async def list(
+        *,
+        client: Optional[AsyncCorevelosClient] = None,
+        project_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        state: Optional[str] = None,
+        metadata: Optional[Mapping[str, str]] = None,
+        label: Optional[str] = None,
+        next_token: Optional[str] = None,
+        **client_options: Any,
+    ) -> dict[str, Any]:
+        owns_client = client is None
+        connection = client if client is not None else AsyncCorevelosClient(**client_options)
+        query: dict[str, Any] = {}
+        if project_id is not None:
+            query["projectId"] = project_id
+        if limit is not None:
+            query["limit"] = limit
+        if state is not None:
+            query["state"] = state
+        meta_expr = _serialize_metadata_filter(metadata, label)
+        if meta_expr is not None:
+            query["metadata"] = meta_expr
+        if next_token is not None:
+            query["nextToken"] = next_token
+        try:
+            result = await connection.request(_API, required=("sandboxes",), query=query)
+            assert result is not None
+            return result
+        finally:
+            if owns_client:
+                await connection.aclose()
+
+    @staticmethod
+    async def bulk_kill(
+        *,
+        metadata: Mapping[str, str],
+        client: Optional[AsyncCorevelosClient] = None,
+        project_id: Optional[str] = None,
+        state: Optional[str] = None,
+        dry_run: bool = False,
+        limit: int = 500,
+        **client_options: Any,
+    ) -> dict[str, Any]:
+        owns_client = client is None
+        connection = client if client is not None else AsyncCorevelosClient(**client_options)
+        body: dict[str, Any] = {
+            "metadata": dict(metadata),
+            "dryRun": dry_run,
+            "limit": limit,
+        }
+        if project_id is not None:
+            body["projectId"] = project_id
+        if state is not None:
+            body["state"] = state
+        try:
+            result = await connection.request(
+                f"{_API}/bulk-kill",
+                required=("matched", "killed", "sandboxIds", "failed", "dryRun"),
+                method="POST",
+                body=body,
+                retryable=True,
+            )
+            assert result is not None
+            return result
+        finally:
+            if owns_client:
+                await connection.aclose()
+
+    @staticmethod
+    async def get_quota_summary(
+        *,
+        client: Optional[AsyncCorevelosClient] = None,
+        **client_options: Any,
+    ) -> dict[str, Any]:
+        owns_client = client is None
+        connection = client if client is not None else AsyncCorevelosClient(**client_options)
+        try:
+            result = await connection.request(
+                f"{_API}/summary",
+                required=("running", "paused", "maxActiveMachines", "burnRateMicrosPerHour"),
+            )
+            assert result is not None
+            return result
+        finally:
+            if owns_client:
+                await connection.aclose()
+
+    @staticmethod
+    async def list_groups(
+        *,
+        group_by: str = "run_id",
+        client: Optional[AsyncCorevelosClient] = None,
+        project_id: Optional[str] = None,
+        state: Optional[str] = None,
+        limit: int = 50,
+        **client_options: Any,
+    ) -> dict[str, Any]:
+        owns_client = client is None
+        connection = client if client is not None else AsyncCorevelosClient(**client_options)
+        query: dict[str, Any] = {"groupBy": group_by, "limit": limit}
+        if project_id is not None:
+            query["projectId"] = project_id
+        if state is not None:
+            query["state"] = state
+        try:
+            result = await connection.request(
+                f"{_API}/groups",
+                required=("groupBy", "groups", "availableKeys", "totalSandboxes"),
+                query=query,
+            )
+            assert result is not None
+            return result
+        finally:
+            if owns_client:
+                await connection.aclose()
+
+    async def get_info(self) -> dict[str, Any]:
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id), required=("sandboxId", "state")
+        )
+        assert result is not None
+        return result
+
+    async def is_running(self) -> bool:
+        try:
+            return (await self.get_info())["state"] == "running"
+        except CorevelosApiError as error:
+            if error.status == 404:
+                return False
+            raise
+
+    async def set_timeout(self, seconds: int) -> dict[str, Any]:
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/timeout"),
+            required=("sandboxId",),
+            method="POST",
+            body={"timeoutSeconds": seconds},
+        )
+        assert result is not None
+        return result
+
+    async def refresh(self, *, extend_by_seconds: Optional[int] = None) -> dict[str, Any]:
+        body = {} if extend_by_seconds is None else {"extendBySeconds": extend_by_seconds}
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/refresh"),
+            required=("sandboxId",),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
+    async def pause(self) -> dict[str, Any]:
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/pause"),
+            required=("status", "sandboxId"),
+            method="POST",
+            body={},
+        )
+        assert result is not None
+        return result
+
+    async def resume(
+        self,
+        *,
+        timeout_seconds: Optional[int] = None,
+        auto_pause: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if timeout_seconds is not None:
+            body["timeoutSeconds"] = timeout_seconds
+        if auto_pause is not None:
+            body["autoPause"] = auto_pause
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/resume"),
+            required=("status", "sandboxId"),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
+    async def kill(self) -> None:
+        try:
+            await self.client.request(
+                _sandbox_path(self.sandbox_id), method="DELETE", expect_empty=True
+            )
+        except CorevelosApiError as error:
+            if error.status == 404:
+                return
+            raise
+
+    async def run_code(
+        self,
+        code: str,
+        *,
+        language: Optional[str] = None,
+        envs: Optional[Mapping[str, str]] = None,
+        timeout_ms: Optional[int] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"code": code}
+        if language is not None:
+            body["language"] = language
+        if envs is not None:
+            body["envs"] = dict(envs)
+        if timeout_ms is not None:
+            body["timeoutMs"] = timeout_ms
+        result = await self.client.request(
+            _sandbox_path(self._sandbox_id if hasattr(self, "_sandbox_id") else self.sandbox_id, "/code"),
+            required=("results", "logs"),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
+    async def attach_volume(
+        self,
+        volume_id: str,
+        path: str,
+        *,
+        read_only: bool = False,
+    ) -> None:
+        await self.client.request(
+            _sandbox_path(self.sandbox_id, "/volumes"),
+            method="POST",
+            body={"volumeId": volume_id, "path": path, "readOnly": read_only},
+            expect_empty=True,
+        )
+
+    async def create_snapshot(
+        self,
+        *,
+        name: Optional[str] = None,
+        mode: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if name is not None:
+            body["name"] = name
+        if mode is not None:
+            body["mode"] = mode
+        if ttl_seconds is not None:
+            body["ttlSeconds"] = ttl_seconds
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/snapshots"),
+            required=("snapshotId",),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
+    async def get_preview_info(self) -> dict[str, Any]:
+        info = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/preview-urls"),
+            required=("sandboxId", "domain", "exposure"),
+        )
+        assert info is not None
+        self.domain = info["domain"]
+        if "trafficAccessToken" in info:
+            self.traffic_access_token = info["trafficAccessToken"]
+        return info
+
+    async def get_host(self, port: int) -> str:
+        if not isinstance(port, int) or port < 1 or port > 65535:
+            raise ValueError("port must be an integer between 1 and 65535")
+        domain = self.domain or (await self.get_preview_info())["domain"]
+        return f"{port}-{self.sandbox_id}.{domain}"
+
+    async def create_preview_token(
+        self, port: int, *, ttl_seconds: int = 900
+    ) -> dict[str, Any]:
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/preview-token"),
+            required=("sandboxId", "port", "token", "url", "expiresAt"),
+            method="POST",
+            body={"port": port, "ttlSeconds": ttl_seconds},
+        )
+        assert result is not None
+        return result
+
+    async def create_scoped_token(
+        self,
+        *,
+        scopes: Sequence[str],
+        ttl_seconds: int = 900,
+        allowed_ports: Optional[Sequence[int]] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"scopes": list(scopes), "ttlSeconds": ttl_seconds}
+        if allowed_ports is not None:
+            body["allowedPorts"] = list(allowed_ports)
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/tokens"),
+            required=("sandboxId", "token", "scopes", "expiresAt"),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
+    async def get_preview_url(
+        self,
+        port: int,
+        *,
+        path: Optional[str] = None,
+        scheme: str = "https",
+        signed: bool = False,
+        ttl_seconds: int = 900,
+    ) -> str:
+        if signed:
+            minted = await self.create_preview_token(port, ttl_seconds=ttl_seconds)
+            url = str(minted["url"])
+            if not path or path == "/":
+                return url
+            base, sep, query = url.partition("?")
+            extra = path if path.startswith("/") else f"/{path}"
+            return f"{base.rstrip('/')}{extra}?{query}" if sep else f"{base.rstrip('/')}{extra}"
+        host = await self.get_host(port)
+        if not path:
+            return f"{scheme}://{host}"
+        normalized = path if path.startswith("/") else f"/{path}"
+        return f"{scheme}://{host}{normalized}"

@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from websocket import ABNF, WebSocketApp
 
 from ._client import CorevelosClient, CorevelosContractError
-from ._sse import PROCESS_OUTPUT_EVENT_KEYS, iter_sse_events
+from ._sse import FILE_WATCH_EVENT_KEYS, PROCESS_OUTPUT_EVENT_KEYS, iter_sse_events
 
 # The contract's PTY constants (packages/contract/src/pty.ts).
 PTY_SUBPROTOCOL = "corevelos.pty.v1"
@@ -245,6 +245,33 @@ class Files:
             query={"path": path},
             expect_empty=True,
         )
+
+    def watch(
+        self,
+        path: str,
+        *,
+        recursive: bool = False,
+        poll_interval_ms: int = 1000,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream filesystem change events (``ready``, ``change``, ``heartbeat``, ``error``) via SSE."""
+        url_path = _sandbox_path(self.sandbox_id, "/files/watch")
+        response = self._client.stream(
+            url_path,
+            query={
+                "path": path,
+                "recursive": "true" if recursive else "false",
+                "pollIntervalMs": poll_interval_ms,
+            },
+        )
+        try:
+            yield from iter_sse_events(
+                response,
+                path=url_path,
+                required_by_type=FILE_WATCH_EVENT_KEYS,
+                terminal=("error",),
+            )
+        finally:
+            response.close()
 
 
 # ── PTY ────────────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 # Corevelos Python SDK
 
-Official Python SDK for Corevelos — manage fast and secure VMs, commands, files, terminals, and more.
+Official Python SDK for Corevelos — sync (`Sandbox`) and high-concurrency async (`AsyncSandbox`) clients backed by pooled `httpx` for fast, hardware-isolated MicroVM sandboxes, parallel AI agent evals, RL rollouts, and multi-tenant workspaces.
 
 * **Website:** https://corevelos.com
 * **Console:** https://app.corevelos.com
@@ -45,6 +45,72 @@ finally:
     sandbox.kill()
 ```
 
+## Parallel Evals & RL Rollouts (`AsyncSandbox`)
+
+`AsyncCorevelosClient` uses a high-concurrency `httpx.AsyncClient` pool (`max_connections=300`, `max_keepalive_connections=100`), automatically sends `Idempotency-Key` headers on sandbox creates, and retries transient `429`/`503` responses with jittered `Retry-After` backoff:
+
+```python
+import asyncio
+from corevelos import AsyncCorevelosClient, AsyncSandbox
+
+async def main():
+    sem = asyncio.Semaphore(50)
+    run_id = "eval-2026-01"
+    async with AsyncCorevelosClient(max_connections=300, max_retries=5) as client:
+        async def eval_task(task_id: str):
+            async with sem:
+                async with await AsyncSandbox.create(
+                    client=client,
+                    metadata={"run_id": run_id, "task_id": task_id},
+                    timeout_seconds=300,
+                    auto_pause=False,
+                ) as sb:
+                    res = await sb.commands.run("pytest -q")
+                    return task_id, res["exitCode"]
+
+        try:
+            results = await asyncio.gather(
+                *(eval_task(f"t-{i}") for i in range(100)),
+                return_exceptions=True,
+            )
+            print("Completed:", len(results))
+        finally:
+            await AsyncSandbox.bulk_kill(client=client, metadata={"run_id": run_id})
+
+asyncio.run(main())
+```
+
+## Multi-Tenant Workspaces (Auto-Pause/Wake, Signed Previews, Scoped Tokens & Tenant Caps)
+
+```python
+from corevelos import CorevelosClient, Sandbox, Tenants
+
+client = CorevelosClient()
+Tenants(client).upsert_quota(
+    project_id,
+    "usr_alice",
+    max_running_sandboxes=2,
+    spend_cap_micros=5_000_000,  # $5.00/mo hard cap
+)
+
+sb = Sandbox.create(
+    client=client,
+    project_id=project_id,
+    exposure="restricted",
+    auto_pause=True,
+    auto_resume=True,
+    idle_timeout_seconds=600,
+    paused_ttl_seconds=7 * 86_400,
+    metadata={"tenant_id": "usr_alice"},
+)
+preview_url = sb.get_preview_url(3000, signed=True, ttl_seconds=900)
+browser_token = sb.create_scoped_token(
+    scopes=["exec", "pty", "files", "ports"],
+    allowed_ports=[3000],
+    ttl_seconds=900,
+)
+```
+
 ## Working with Files & Code
 
 ```python
@@ -86,9 +152,9 @@ session.close()
 
 ## Lifecycle, Snapshots & Preview URLs
 
-* **Lifecycle:** `sandbox.pause()`, `sandbox.resume()`, `sandbox.refresh()`, `sandbox.set_timeout(...)`, `sandbox.fork()`, `sandbox.kill()`
-* **Snapshots:** `snap = sandbox.create_snapshot(name="checkpoint")`, `sandbox.rollback(snap["snapshotId"])`
-* **Preview URLs:** `sandbox.get_preview_url(3000, path="/")` and `sandbox.get_preview_info()`
+* **Lifecycle:** `sandbox.pause()`, `sandbox.resume()`, `sandbox.refresh()`, `sandbox.set_timeout(...)`, `sandbox.fork()`, `sandbox.kill()`, `Sandbox.bulk_kill(...)`, `Sandbox.get_quota_summary()`, `Sandbox.list_groups()`
+* **Snapshots:** `snap = sandbox.create_snapshot(name="checkpoint", ttl_seconds=86400)`, `sandbox.rollback(snap["snapshotId"])`
+* **Preview URLs & Browser Tokens:** `sandbox.get_preview_url(3000, signed=True)`, `sandbox.create_preview_token(3000)`, `sandbox.create_scoped_token(scopes=[...])`, `sandbox.files.watch("/workspace")`
 * **Observability & Cost:** `sandbox.get_metrics()`, `sandbox.get_logs()`, `sandbox.get_cost()`
 
 ## Platform & Account Surfaces
@@ -101,6 +167,7 @@ from corevelos import (
     Schedules,
     Snapshots,
     Templates,
+    Tenants,
     Volumes,
     Webhooks,
     get_health,
