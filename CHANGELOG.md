@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (2026-12-12)
+
+- Added optional `rootfs_size` parameter to `Sandbox.create(...)` and `AsyncSandbox.create(...)` (serializes as `rootfsSize`, e.g. `"10Gi"`).
+- Bundled the 10 canonical Corevelos Agent Skills (`agentskills.io`) inside `corevelos/skills/` for version-pinned skill extractors, alongside standalone (`npx skills add Corevelos/skills`), CLI (`corevelos skills install`), and MCP (`SEP-2640`) channels.
+
 ## 1.1.0 (2026-12-08)
 
 - Added `AsyncCorevelosClient` and `AsyncSandbox` backed by pooled `httpx` (`max_connections=300`, `max_keepalive_connections=100`) with automatic jittered exponential backoff and `Retry-After` handling on transient `429`/`503` responses.

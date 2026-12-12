@@ -201,6 +201,16 @@ except CorevelosContractError as err:
 
 For migrating existing `@e2b/code-interpreter` / `e2b` Python integrations, `corevelos.e2b` provides compatible `Sandbox`, `CodeInterpreter`, and `wait_for_timeout` wrappers backed by the Corevelos control plane.
 
+## Agent Skills
+
+Install the official Corevelos [Agent Skills](https://agentskills.io) for coding agents (Claude Code, Cursor, Codex, OpenCode, Windsurf, etc.):
+
+```bash
+npx skills add Corevelos/skills
+```
+
+Or install offline via the CLI (`corevelos skills install`) or connect to Hosted MCP (`https://api.corevelos.com/mcp`, supporting `SEP-2640` `skills/list` + `list_skills`/`get_skill` fallback). The canonical skills are also bundled under `corevelos/skills/` in this package for version-pinned skill extractors.
+
 ## Related Packages
 
 * **TypeScript SDK:** `npm install @corevelos/sdk`

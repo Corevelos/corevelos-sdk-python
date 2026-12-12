@@ -277,6 +277,7 @@ class AsyncSandbox:
         volume_mounts: Optional[list[Mapping[str, Any]]] = None,
         cpu: Optional[int] = None,
         memory: Optional[int] = None,
+        rootfs_size: Optional[str] = None,
         backend: Optional[str] = None,
         restart_policy: Optional[str] = None,
         restart_backoff: Optional[Mapping[str, Any]] = None,
@@ -311,6 +312,8 @@ class AsyncSandbox:
             body["cpu"] = cpu
         if memory is not None:
             body["memory"] = memory
+        if rootfs_size is not None:
+            body["rootfsSize"] = rootfs_size
         for field, value in {
             "backend": backend,
             "restartPolicy": restart_policy,

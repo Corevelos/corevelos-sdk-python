@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "corevelos"
-version = "1.1.0"
+version = "1.2.0"
 description = "Official Python SDK for Corevelos — sync and async (AsyncSandbox) hardware-isolated MicroVM sandboxes for parallel AI agent evals, RL rollouts, and multi-tenant workspaces."
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -17,6 +17,7 @@ keywords = [
   "vm",
   "code-interpreter",
   "ai-agents",
+  "agent-skills",
   "evals",
   "rl",
   "async",
@@ -52,7 +53,7 @@ dev = ["pytest>=8"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-corevelos = ["py.typed"]
+corevelos = ["py.typed", "skills/*/*.md", "skills/*/*/*.md", "skills/*/*/*.sh"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
