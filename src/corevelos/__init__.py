@@ -6,14 +6,17 @@ from the console's API keys page; usage each key creates is billed to its
 account and attributed to it, key by key.
 """
 from ._client import AsyncCorevelosClient, CorevelosApiError, CorevelosClient, CorevelosContractError
-from .account import Billing, Keys, Snapshots, Templates, Tenants, Volumes, get_health
+from .account import Billing, Keys, Snapshots, Templates, Tenants, Volumes, get_health, get_limits
 from ._modules import Commands, Files, Pty
 from .async_sandbox import AsyncCommands, AsyncFiles, AsyncSandbox
+from .databases import AsyncDatabases, Databases
+from .hosting import Hosting
 from .sandbox import NEVER_TIMEOUT, Sandbox
 from .schedules import Schedules
 from .webhooks import (
     WEBHOOK_DELIVERY_HEADER,
     WEBHOOK_EVENT_HEADER,
+    WEBHOOK_EVENT_TYPES,
     WEBHOOK_SIGNATURE_HEADER,
     WEBHOOK_SIGNATURE_TOLERANCE_SECONDS,
     WEBHOOK_TIMESTAMP_HEADER,
@@ -23,12 +26,15 @@ from .webhooks import (
 
 __all__ = [
     "AsyncCorevelosClient",
+    "AsyncDatabases",
     "AsyncSandbox",
     "AsyncCommands",
     "AsyncFiles",
     "CorevelosApiError",
     "CorevelosClient",
     "CorevelosContractError",
+    "Databases",
+    "Hosting",
     "Sandbox",
     "NEVER_TIMEOUT",
     "Commands",
@@ -43,10 +49,12 @@ __all__ = [
     "Schedules",
     "Webhooks",
     "verify_webhook_signature",
+    "WEBHOOK_EVENT_TYPES",
     "WEBHOOK_SIGNATURE_HEADER",
     "WEBHOOK_EVENT_HEADER",
     "WEBHOOK_DELIVERY_HEADER",
     "WEBHOOK_TIMESTAMP_HEADER",
     "WEBHOOK_SIGNATURE_TOLERANCE_SECONDS",
     "get_health",
+    "get_limits",
 ]

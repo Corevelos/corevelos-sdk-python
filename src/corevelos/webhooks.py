@@ -22,6 +22,25 @@ from typing import Any, Mapping, Optional, Sequence
 
 from ._client import CorevelosClient
 
+#: Every event type the control plane can deliver.
+WEBHOOK_EVENT_TYPES: tuple[str, ...] = (
+    "sandbox.created",
+    "sandbox.paused",
+    "sandbox.resumed",
+    "sandbox.killed",
+    "sandbox.timed_out",
+    "snapshot.created",
+    "schedule.fired",
+    "schedule.failed",
+    "database.created",
+    "database.paused",
+    "database.resumed",
+    "database.archived",
+    "database.branched",
+    "database.backup_completed",
+    "database.deleted",
+)
+
 #: The header names every delivery carries, spelled once.
 WEBHOOK_SIGNATURE_HEADER = "x-corevelos-signature"
 WEBHOOK_EVENT_HEADER = "x-corevelos-event"
@@ -81,6 +100,7 @@ class Webhooks:
         url: str,
         events: Sequence[str],
         description: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """Register an endpoint. Returns the signing secret — the one and only
         time it is readable. Store it now; a lost secret is recovered by
@@ -88,6 +108,8 @@ class Webhooks:
         body: dict[str, Any] = {"url": url, "events": list(events)}
         if description is not None:
             body["description"] = description
+        if project_id is not None:
+            body["projectId"] = project_id
         return self._client.request(
             "/api/v1/webhooks", method="POST", body=body, required=("secret",)
         )

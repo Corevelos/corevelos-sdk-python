@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 (2026-12-14)
+
+- Added `Databases` and `AsyncDatabases` clients covering all 26 Managed PostgreSQL 17 endpoints (lifecycle, credentials/rotation, auto-pause/archive, CoW & PITR branching, backups/restore, extensions, Database Studio SQL/tables/rows, metrics, and logs).
+- Added `Hosting` client for hosted services, resize, OCI image resolution, App Catalog deploys, custom domains, env vars, releases, and container registries.
+- Fixed `Schedules` sandbox option forwarding (`cpu`, `memory`, `rootfs_size`, `backend`, `idle_timeout_seconds`, `paused_ttl_seconds`, `project_id`, `restart_policy`, `liveness_probe`, `auto_pause_memory`) and added `job`, `runs`, and `run`.
+- Added `get_limits`, `Billing.get_wallet` / `list_wallet_ledger` / `get_tiers` / `set_spend_cap`, `Keys.create` / `revoke` / `usage`, `Volumes.attach_volume`, `AsyncSandbox` parity helpers (`attach_volume`, `fork`, `set_network_policy`, `get_network_state`, `get_metrics`, `get_logs`), `WEBHOOK_EVENT_TYPES` (including database events), and `corevelos.e2b.Sandbox.create` compute/storage flags.
+- Updated bundled Agent Skills to all 11 canonical skills (including `corevelos-databases`).
+
 ## 1.2.0 (2026-12-12)
 
 - Added optional `rootfs_size` parameter to `Sandbox.create(...)` and `AsyncSandbox.create(...)` (serializes as `rootfsSize`, e.g. `"10Gi"`).

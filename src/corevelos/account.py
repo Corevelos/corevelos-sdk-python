@@ -144,8 +144,14 @@ class Volumes:
     def list(self) -> dict[str, Any]:
         return self._client.request("/api/v1/volumes", required=("volumes",))
 
-    def create(self, *, name: Optional[str] = None, driver: Optional[str] = None,
-               private_data: Optional[str] = None) -> dict[str, Any]:
+    def create(
+        self,
+        *,
+        name: Optional[str] = None,
+        driver: Optional[str] = None,
+        private_data: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> dict[str, Any]:
         """Create a volume. ``name`` is the id — a duplicate is a 409, not a
         second volume. Omit it for a generated one."""
         body: dict[str, Any] = {}
@@ -155,6 +161,8 @@ class Volumes:
             body["driver"] = driver
         if private_data is not None:
             body["privateData"] = private_data
+        if project_id is not None:
+            body["projectId"] = project_id
         return self._client.request(
             "/api/v1/volumes", required=("volumeId",), method="POST", body=body
         )
@@ -209,6 +217,30 @@ class Billing:
     def get_account(self) -> dict[str, Any]:
         return self._client.request("/api/v1/billing/account")
 
+    def set_spend_cap(self, spend_cap_micros: Optional[int]) -> dict[str, Any]:
+        """Set or clear (``None``) the monthly spend cap in micro-dollars."""
+        return self._client.request(
+            "/api/v1/billing/account/spend-cap",
+            method="PUT",
+            body={"spendCapMicros": spend_cap_micros},
+        )
+
+    def get_wallet(self) -> dict[str, Any]:
+        """The caller's prepaid credit wallet, pending accrued usage, and active tier entitlements."""
+        return self._client.request("/api/v1/billing/wallet")
+
+    def list_wallet_ledger(self, *, limit: Optional[int] = None) -> dict[str, Any]:
+        query = {} if limit is None else {"limit": limit}
+        return self._client.request("/api/v1/billing/wallet/ledger", query=query)
+
+    def get_tiers(self) -> dict[str, Any]:
+        """Available prepaid tiers, entitlements, and configured credit packs."""
+        return self._client.request("/api/v1/billing/tiers")
+
+    def list_orders(self, *, limit: Optional[int] = None) -> dict[str, Any]:
+        query = {} if limit is None else {"limit": limit}
+        return self._client.request("/api/v1/billing/orders", query=query)
+
     def get_rate_card(self) -> dict[str, Any]:
         return self._client.request("/api/v1/billing/rate-card")
 
@@ -249,6 +281,7 @@ class Billing:
     def list_intervals(
         self,
         *,
+        opened_by_key_id: Optional[str] = None,
         period_from: Optional[str] = None,
         period_to: Optional[str] = None,
         meter: Optional[str] = None,
@@ -260,6 +293,8 @@ class Billing:
     ) -> dict[str, Any]:
         """The raw intervals behind ``get_usage``, page by cursor."""
         query: dict[str, Any] = {}
+        if opened_by_key_id is not None:
+            query["openedByKeyId"] = opened_by_key_id
         if period_from is not None:
             query["from"] = period_from
         if period_to is not None:
@@ -285,10 +320,47 @@ class Billing:
 
 
 class Keys:
-    """The credential asking what it cost."""
+    """API key management and per-key self-usage inspection."""
 
     def __init__(self, client: CorevelosClient) -> None:
         self._client = client
+
+    def list(self) -> dict[str, Any]:
+        return self._client.request("/api/v1/keys", required=("keys",))
+
+    def get(self, key_id: str) -> dict[str, Any]:
+        return self._client.request(f"/api/v1/keys/{quote(key_id, safe='')}")
+
+    def create(
+        self,
+        *,
+        name: str,
+        project_id: Optional[str] = None,
+        expires_at: Optional[str] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"name": name}
+        if project_id is not None:
+            body["projectId"] = project_id
+        if expires_at is not None:
+            body["expiresAt"] = expires_at
+        return self._client.request("/api/v1/keys", method="POST", body=body, required=("key",))
+
+    def revoke(self, key_id: str) -> dict[str, Any]:
+        return self._client.request(f"/api/v1/keys/{quote(key_id, safe='')}", method="DELETE")
+
+    def usage(
+        self,
+        key_id: str,
+        *,
+        period_from: Optional[str] = None,
+        period_to: Optional[str] = None,
+    ) -> dict[str, Any]:
+        query: dict[str, Any] = {}
+        if period_from is not None:
+            query["from"] = period_from
+        if period_to is not None:
+            query["to"] = period_to
+        return self._client.request(f"/api/v1/keys/{quote(key_id, safe='')}/usage", query=query)
 
     def self_usage(
         self, *, period_from: Optional[str] = None, period_to: Optional[str] = None
@@ -338,6 +410,15 @@ class Keys:
         return self._client.request(
             f"/api/v1/keys/{_key_id_of(self._client)}/usage/intervals", query=query
         )
+
+
+def get_limits(client: CorevelosClient) -> dict[str, Any]:
+    """Read deployment execution, payload, and caller-scoped VM lifetime ceilings
+    (including ``allowUnlimitedSandboxTimeout`` and ``hardMaxSandboxLifetimeSeconds``)."""
+    return client.request(
+        "/api/v1/limits",
+        required=("maxSandboxTimeoutSeconds", "defaultSandboxTimeoutSeconds", "maxUploadBytes"),
+    )  # type: ignore[return-value]
 
 
 def get_health(api_base_url: Optional[str] = None) -> dict[str, Any]:

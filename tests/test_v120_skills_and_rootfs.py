@@ -10,6 +10,7 @@ EXPECTED_SKILLS = [
     "corevelos",
     "corevelos-account",
     "corevelos-automation",
+    "corevelos-databases",
     "corevelos-evals-and-sdks",
     "corevelos-hosting",
     "corevelos-networking",

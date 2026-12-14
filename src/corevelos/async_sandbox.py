@@ -606,6 +606,7 @@ class AsyncSandbox:
         *,
         name: Optional[str] = None,
         mode: Optional[str] = None,
+        backend: Optional[str] = None,
         ttl_seconds: Optional[int] = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {}
@@ -613,6 +614,8 @@ class AsyncSandbox:
             body["name"] = name
         if mode is not None:
             body["mode"] = mode
+        if backend is not None:
+            body["backend"] = backend
         if ttl_seconds is not None:
             body["ttlSeconds"] = ttl_seconds
         result = await self.client.request(
@@ -620,6 +623,98 @@ class AsyncSandbox:
             required=("snapshotId",),
             method="POST",
             body=body,
+        )
+        assert result is not None
+        return result
+
+    async def fork(
+        self,
+        *,
+        timeout_seconds: Optional[int] = None,
+        idempotency_key: Optional[str] = None,
+        network: Optional[Mapping[str, Any]] = None,
+        snapshot_mode: Optional[str] = None,
+        snapshot_name: Optional[str] = None,
+        metadata: Optional[Mapping[str, str]] = None,
+    ) -> "AsyncSandbox":
+        body: dict[str, Any] = {}
+        if timeout_seconds is not None:
+            body["timeoutSeconds"] = timeout_seconds
+        if snapshot_mode is not None:
+            body["snapshotMode"] = snapshot_mode
+        if snapshot_name is not None:
+            body["snapshotName"] = snapshot_name
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
+        if network is not None:
+            body["network"] = dict(network)
+        child = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/fork"),
+            required=("sandboxId",),
+            method="POST",
+            body=body,
+            extra_headers=None if idempotency_key is None else {"Idempotency-Key": idempotency_key},
+        )
+        assert child is not None
+        return AsyncSandbox(
+            child["sandboxId"],
+            self.client,
+            traffic_access_token=child.get("trafficAccessToken"),
+            domain=child.get("domain"),
+            auto_pause=child.get("autoPause"),
+            forked_from=child.get("forkedFrom"),
+            owns_client=False,
+        )
+
+    async def rollback(self, snapshot_id: str) -> dict[str, Any]:
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/rollback"),
+            method="POST",
+            body={"snapshotId": snapshot_id},
+        )
+        assert result is not None
+        return result
+
+    async def get_exposed_port(self, port: int) -> dict[str, Any]:
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError("port must be 1–65535")
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, f"/exposed-ports/{port}"),
+            required=("endpoint",),
+        )
+        assert result is not None
+        return result
+
+    async def get_metrics(self, *, source: Optional[str] = None) -> dict[str, Any]:
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/metrics"),
+            query={} if source is None else {"source": source},
+        )
+        assert result is not None
+        return result
+
+    async def get_logs(self, *, limit: Optional[int] = None) -> dict[str, Any]:
+        query = {} if limit is None else {"limit": limit}
+        result = await self.client.request(_sandbox_path(self.sandbox_id, "/logs"), query=query)
+        assert result is not None
+        return result
+
+    async def get_network_policy(self) -> dict[str, Any]:
+        result = await self.client.request(_sandbox_path(self.sandbox_id, "/network"))
+        assert result is not None
+        return result
+
+    async def set_network_policy(self, policy: Mapping[str, Any]) -> dict[str, Any]:
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/network"), method="PUT", body=dict(policy)
+        )
+        assert result is not None
+        return result
+
+    async def get_cost(self) -> dict[str, Any]:
+        result = await self.client.request(
+            f"/api/v1/billing/usage/by-resource/{self.sandbox_id}",
+            required=("resourceId", "subtotalMicros", "provisional"),
         )
         assert result is not None
         return result

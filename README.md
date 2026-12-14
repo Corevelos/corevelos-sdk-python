@@ -197,6 +197,22 @@ except CorevelosContractError as err:
     print(err.path, err.missing)
 ```
 
+## Managed PostgreSQL 17 & App Hosting
+
+```python
+from corevelos import CorevelosClient, Databases, Hosting, get_limits
+
+with CorevelosClient() as client:
+    limits = get_limits(client)
+    dbs = Databases(client)
+    db = dbs.create(name="app-prod", cpu_milli=1000, memory_mib=2048, storage_mib=5120)
+    result = dbs.run_query(db["id"], "SELECT 1 AS ok", read_only=True)
+    branch = dbs.branch(db["id"], name="staging")
+
+    hosting = Hosting(client)
+    services = hosting.list()
+```
+
 ## E2B Migration Compatibility
 
 For migrating existing `@e2b/code-interpreter` / `e2b` Python integrations, `corevelos.e2b` provides compatible `Sandbox`, `CodeInterpreter`, and `wait_for_timeout` wrappers backed by the Corevelos control plane.
@@ -209,11 +225,11 @@ Install the official Corevelos [Agent Skills](https://agentskills.io) for coding
 npx skills add Corevelos/skills
 ```
 
-Or install offline via the CLI (`corevelos skills install`) or connect to Hosted MCP (`https://api.corevelos.com/mcp`, supporting `SEP-2640` `skills/list` + `list_skills`/`get_skill` fallback). The canonical skills are also bundled under `corevelos/skills/` in this package for version-pinned skill extractors.
+Or install offline via the CLI (`corevelos skills install`) or connect to Hosted MCP (`https://api.corevelos.com/mcp`, supporting `SEP-2640` `skills/list` + `list_skills`/`get_skill` fallback). The 11 canonical skills (including `corevelos-databases`) are also bundled under `corevelos/skills/` in this package for version-pinned skill extractors.
 
 ## Related Packages
 
-* **TypeScript SDK:** `npm install @corevelos/sdk`
+* **TypeScript SDK:** `npm install corevelos`
 * **CLI:** `npm install -g @corevelos/cli`
 * **MCP Server:** `npx -y @corevelos/mcp-server`
 

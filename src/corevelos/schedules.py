@@ -16,6 +16,7 @@ horizon (a February 31st) is refused at create.
 from __future__ import annotations
 
 from typing import Any, Mapping, Optional
+from urllib.parse import quote
 
 from ._client import CorevelosClient
 
@@ -27,11 +28,22 @@ _SANDBOX_KEY_MAP = {
     "template": "template",
     "timeout_seconds": "timeoutSeconds",
     "metadata": "metadata",
+    "project_id": "projectId",
     "envs": "envs",
     "network": "network",
     "volume_mounts": "volumeMounts",
+    "cpu": "cpu",
+    "memory": "memory",
+    "rootfs_size": "rootfsSize",
+    "backend": "backend",
+    "restart_policy": "restartPolicy",
+    "restart_backoff": "restartBackoff",
+    "liveness_probe": "livenessProbe",
+    "auto_pause_memory": "autoPauseMemory",
     "auto_pause": "autoPause",
     "auto_resume": "autoResume",
+    "idle_timeout_seconds": "idleTimeoutSeconds",
+    "paused_ttl_seconds": "pausedTtlSeconds",
     "exposure": "exposure",
 }
 
@@ -67,6 +79,7 @@ class Schedules:
         sandbox: Optional[Mapping[str, Any]] = None,
         name: Optional[str] = None,
         enabled: Optional[bool] = None,
+        job: Optional[Mapping[str, Any]] = None,
     ) -> dict[str, Any]:
         """Register a schedule. ``cron`` is five UTC fields; ``sandbox`` takes
         the same keys ``Sandbox.create`` takes (minus the per-call concerns —
@@ -78,6 +91,8 @@ class Schedules:
             body["name"] = name
         if enabled is not None:
             body["enabled"] = enabled
+        if job is not None:
+            body["job"] = dict(job)
         return self._client.request(
             "/api/v1/schedules", method="POST", body=body, required=("scheduleId",)
         )
@@ -98,13 +113,15 @@ class Schedules:
         cron: Optional[str] = None,
         enabled: Optional[bool] = None,
         sandbox: Optional[Mapping[str, Any]] = None,
+        job: Any = ...,
     ) -> dict[str, Any]:
         """Change the label, the cron expression, the stored create body, or
         the enabled flag. A new cron is validated like a new schedule's;
         re-enabling schedules from that moment — never the backlog of runs
         missed while disabled. ``sandbox`` replaces the stored body wholesale.
 
-        An absent keyword leaves that field unchanged.
+        An absent keyword leaves that field unchanged. Pass ``job=None`` to
+        clear a scheduled job and return to webhook-driven allocation.
         """
         body: dict[str, Any] = {}
         if name is not None:
@@ -115,8 +132,23 @@ class Schedules:
             body["enabled"] = enabled
         if sandbox is not None:
             body["sandbox"] = _sandbox_body(sandbox)
+        if job is not ...:
+            body["job"] = None if job is None else dict(job)
         return self._client.request(
             f"/api/v1/schedules/{schedule_id}", method="PATCH", body=body
+        )
+
+    def runs(self, schedule_id: str, *, before: Optional[str] = None) -> dict[str, Any]:
+        """List recent job run history for a scheduled command job."""
+        query = {} if before is None else {"before": before}
+        return self._client.request(
+            f"/api/v1/schedules/{quote(schedule_id, safe='')}/runs", query=query
+        )
+
+    def run(self, schedule_id: str, run_at: str) -> dict[str, Any]:
+        """Read one scheduled job run record by its ``runAt`` timestamp."""
+        return self._client.request(
+            f"/api/v1/schedules/{quote(schedule_id, safe='')}/runs/{quote(run_at, safe='')}"
         )
 
     def delete(self, schedule_id: str) -> None:
