@@ -27,6 +27,7 @@ DEFAULT_MAX_KEEPALIVE_CONNECTIONS = 100
 DEFAULT_MAX_RETRIES = 4
 DEFAULT_RETRY_BASE_DELAY_S = 0.25
 DEFAULT_RETRY_MAX_DELAY_S = 15.0
+DEFAULT_SDK_CLIENT_TAG = "corevelos-sdk-py/1.3.1"
 
 _SAFE_RETRY_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "DELETE"})
 
@@ -131,6 +132,7 @@ class _ClientBase:
         max_retries: int = DEFAULT_MAX_RETRIES,
         retry_base_delay_s: float = DEFAULT_RETRY_BASE_DELAY_S,
         retry_max_delay_s: float = DEFAULT_RETRY_MAX_DELAY_S,
+        client_tag: Optional[str] = None,
     ) -> None:
         self.api_base_url = (
             api_base_url or os.environ.get("COREVELOS_API_URL") or DEFAULT_BASE_URL
@@ -156,6 +158,7 @@ class _ClientBase:
         self.max_retries = max(0, int(max_retries))
         self.retry_base_delay_s = max(0.01, float(retry_base_delay_s))
         self.retry_max_delay_s = max(self.retry_base_delay_s, float(retry_max_delay_s))
+        self.client_tag = (client_tag or "").strip() or DEFAULT_SDK_CLIENT_TAG
         if self._api_key is not None and len(self._api_key) == 0:
             raise ValueError(
                 "Corevelos API key is set to an empty string. Pass a real key or unset it."
@@ -185,7 +188,10 @@ class _ClientBase:
     def _headers(
         self, has_body: bool, extra: Optional[Mapping[str, str]] = None
     ) -> dict[str, str]:
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = {
+            "x-corevelos-client": self.client_tag,
+            "user-agent": self.client_tag,
+        }
         if has_body:
             headers["content-type"] = "application/json"
         if self._api_key is not None:
@@ -219,6 +225,7 @@ class CorevelosClient(_ClientBase):
         max_retries: int = DEFAULT_MAX_RETRIES,
         retry_base_delay_s: float = DEFAULT_RETRY_BASE_DELAY_S,
         retry_max_delay_s: float = DEFAULT_RETRY_MAX_DELAY_S,
+        client_tag: Optional[str] = None,
         http_client: Optional[httpx.Client] = None,
     ) -> None:
         super().__init__(
@@ -230,6 +237,7 @@ class CorevelosClient(_ClientBase):
             max_retries=max_retries,
             retry_base_delay_s=retry_base_delay_s,
             retry_max_delay_s=retry_max_delay_s,
+            client_tag=client_tag,
         )
         self._owns_client = http_client is None
         self._http = http_client or httpx.Client(
@@ -403,6 +411,7 @@ class AsyncCorevelosClient(_ClientBase):
         max_retries: int = DEFAULT_MAX_RETRIES,
         retry_base_delay_s: float = DEFAULT_RETRY_BASE_DELAY_S,
         retry_max_delay_s: float = DEFAULT_RETRY_MAX_DELAY_S,
+        client_tag: Optional[str] = None,
         http_client: Optional[httpx.AsyncClient] = None,
     ) -> None:
         super().__init__(
@@ -414,6 +423,7 @@ class AsyncCorevelosClient(_ClientBase):
             max_retries=max_retries,
             retry_base_delay_s=retry_base_delay_s,
             retry_max_delay_s=retry_max_delay_s,
+            client_tag=client_tag,
         )
         self._owns_client = http_client is None
         self._http = http_client or httpx.AsyncClient(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 (2026-12-16)
+
+- Send `X-Corevelos-Client: corevelos-sdk-py/1.3.1` and `User-Agent` headers on all sync and async API requests with optional `client_tag` override on `CorevelosClient` and `AsyncCorevelosClient`.
+
 ## 1.3.0 (2026-12-14)
 
 - Added `Databases` and `AsyncDatabases` clients covering all 26 Managed PostgreSQL 17 endpoints (lifecycle, credentials/rotation, auto-pause/archive, CoW & PITR branching, backups/restore, extensions, Database Studio SQL/tables/rows, metrics, and logs).
