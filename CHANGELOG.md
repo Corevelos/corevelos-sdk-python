@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0 (2026-12-19)
+
+- Added `Byoc` and `AsyncByoc` clients covering the Self-Serve BYOC Nodes surface (`/api/v1/byoc`): workspace summary & eligibility, flat-monthly USD pricing previews, billing settings, one-time enrollment tokens, node inventory & lifecycle (`update_node`, `rotate_node_credential`, `disconnect_node`, `remove_node`, `list_node_templates`), monthly per-node USD invoices, and reverse-tunneled BYOC sandboxes (`list_sandboxes`, `create_sandbox`, `get_sandbox`, `run_command`, `read_file`, `write_file`, `pause_sandbox`, `resume_sandbox`, `kill_sandbox`).
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-sdk-py/1.4.0`.
+
 ## 1.3.1 (2026-12-16)
 
 - Send `X-Corevelos-Client: corevelos-sdk-py/1.3.1` and `User-Agent` headers on all sync and async API requests with optional `client_tag` override on `CorevelosClient` and `AsyncCorevelosClient`.

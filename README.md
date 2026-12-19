@@ -197,6 +197,28 @@ except CorevelosContractError as err:
     print(err.path, err.missing)
 ```
 
+## Self-Serve BYOC Nodes
+
+Connect your own standard-KVM Linux servers (AWS, GCP, Azure, Hetzner, DigitalOcean, OCI, or bare metal) and drive sandboxes on them over outbound TLS reverse tunnels:
+
+```python
+from corevelos import Byoc, CorevelosClient
+
+with CorevelosClient() as client:
+    byoc = Byoc(client)
+    summary = byoc.summary()
+    preview = byoc.pricing_preview(vcpu=8, ram_gib=32)
+    nodes = byoc.list_nodes()
+
+    sb = byoc.create_sandbox(node_id=nodes["items"][0]["id"], template="base")
+    out = byoc.run_command(sb["sandboxId"], "uname -a")
+    byoc.write_file(sb["sandboxId"], "/workspace/hello.txt", "hello byoc\n")
+    print(byoc.read_file(sb["sandboxId"], "/workspace/hello.txt")["content"])
+    byoc.kill_sandbox(sb["sandboxId"])
+```
+
+`AsyncByoc` mirrors the full `Byoc` surface for `AsyncCorevelosClient`.
+
 ## Managed PostgreSQL 17 & App Hosting
 
 ```python
