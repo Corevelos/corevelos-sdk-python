@@ -654,6 +654,32 @@ class Sandbox:
         assert self.domain is not None  # refreshed by get_preview_info
         return f"{port}-{self.sandbox_id}.{self.domain}"
 
+    def get_ai_gateway(self) -> dict[str, Any]:
+        """Read Auto Managed AI Gateway vs BYOK status for a desktop sandbox."""
+        return self.client.request(_sandbox_path(self.sandbox_id, "/ai-gateway"))
+
+    def set_ai_gateway(
+        self,
+        *,
+        enabled: bool,
+        model: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+        open_settings_on_disable: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        """Enable Auto Managed AI Gateway or switch back to BYOK on a desktop sandbox."""
+        body: dict[str, Any] = {"enabled": enabled}
+        if model is not None:
+            body["model"] = model
+        if ttl_seconds is not None:
+            body["ttlSeconds"] = ttl_seconds
+        if open_settings_on_disable is not None:
+            body["openSettingsOnDisable"] = open_settings_on_disable
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ai-gateway"),
+            method="POST",
+            body=body,
+        )
+
     def create_preview_token(
         self, port: int, *, ttl_seconds: int = 900
     ) -> dict[str, Any]:

@@ -34,6 +34,18 @@ class Hosting:
         query = {} if project_id is None else {"projectId": project_id}
         return self._client.request(_SERVICES, required=("services",), query=query)  # type: ignore[return-value]
 
+    def previews(self, service_id: str) -> dict[str, Any]:
+        """List active pull request preview services linked to a parent hosted service."""
+        parent = self.get(service_id)
+        listing = self.list(project_id=parent["projectId"])
+        items = [
+            svc
+            for svc in listing.get("services", [])
+            if svc.get("previewOfServiceId") == parent["id"]
+        ]
+        items.sort(key=lambda svc: svc.get("pullRequestNumber") or 0)
+        return {"parentServiceId": parent["id"], "previews": items}
+
     def get(self, service_id: str) -> dict[str, Any]:
         return self._client.request(_service_path(service_id), required=("id", "name", "mode"))  # type: ignore[return-value]
 
@@ -177,6 +189,39 @@ class Hosting:
 
     def stop(self, service_id: str) -> None:
         self._client.request(_service_path(service_id, "/binding"), method="DELETE", expect_empty=True)
+
+    def bind(
+        self,
+        service_id: str,
+        sandbox_id: str,
+        *,
+        start_connector: Optional[bool] = None,
+        initial: bool = False,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"sandboxId": sandbox_id}
+        if start_connector is not None:
+            body["startConnector"] = start_connector
+        query = {"initial": "true"} if initial else None
+        return self._client.request(
+            _service_path(service_id, "/binding"),
+            required=("gateway", "serviceId", "token", "port"),
+            method="PUT",
+            query=query,
+            body=body,
+        )  # type: ignore[return-value]
+
+    def unbind(self, service_id: str) -> None:
+        self.stop(service_id)
+
+    def create_client(self, service_id: str) -> dict[str, Any]:
+        return self._client.request(
+            _service_path(service_id, "/client"),
+            required=("gateway", "serviceId", "token", "port"),
+            method="POST",
+        )  # type: ignore[return-value]
+
+    def revoke_client(self, service_id: str) -> None:
+        self._client.request(_service_path(service_id, "/client"), method="DELETE", expect_empty=True)
 
     def redeploy(self, service_id: str, *, request_id: Optional[str] = None) -> dict[str, Any]:
         return self._client.request(
@@ -360,9 +405,73 @@ class Hosting:
             method="POST",
         )  # type: ignore[return-value]
 
+    def dns_connect(self, service_id: str, hostname: str) -> dict[str, Any]:
+        return self._client.request(
+            _service_path(service_id, f"/domains/{quote(hostname, safe='')}/dns-connect"),
+            method="POST",
+        )  # type: ignore[return-value]
+
     def delete_domain(self, service_id: str, hostname: str) -> None:
         self._client.request(
             _service_path(service_id, f"/domains/{quote(hostname, safe='')}"),
+            method="DELETE",
+            expect_empty=True,
+        )
+
+    def suggest_github_port(
+        self,
+        *,
+        project_id: str,
+        repository: str,
+        ref: Optional[str] = None,
+        directory: Optional[str] = None,
+        builder: Optional[str] = None,
+        dockerfile: Optional[str] = None,
+        installation_id: Optional[int] = None,
+        command: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        source: dict[str, Any] = {
+            "kind": "github",
+            "repository": repository,
+            "ref": ref if ref is not None else "main",
+        }
+        if directory is not None:
+            source["directory"] = directory
+        if builder is not None:
+            source["builder"] = builder
+        if dockerfile is not None:
+            source["dockerfile"] = dockerfile
+        if installation_id is not None:
+            source["installationId"] = installation_id
+        body: dict[str, Any] = {"projectId": project_id, "source": source}
+        if command is not None:
+            body["command"] = command
+        return self._client.request(
+            "/api/v1/hosting/github/port-suggestion",
+            method="POST",
+            body=body,
+        )  # type: ignore[return-value]
+
+    def github_connect(
+        self,
+        *,
+        project_id: Optional[str] = None,
+        service_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if project_id is not None:
+            body["projectId"] = project_id
+        if service_id is not None:
+            body["serviceId"] = service_id
+        return self._client.request(
+            "/api/v1/hosting/github/connect",
+            method="POST",
+            body=body,
+        )  # type: ignore[return-value]
+
+    def disconnect_github_installation(self, installation_id: int) -> None:
+        self._client.request(
+            f"/api/v1/hosting/github/installations/{installation_id}",
             method="DELETE",
             expect_empty=True,
         )
