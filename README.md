@@ -6,6 +6,8 @@ Official Python SDK for Corevelos — sync (`Sandbox`) and high-concurrency asyn
 * **Console:** https://app.corevelos.com
 * **Documentation:** https://corevelos.com/docs/sdk-cli
 * **Source:** https://github.com/Corevelos/corevelos-sdk-python
+* **Control Plane:** https://github.com/Corevelos/Corevelos
+* **MicroVM Runtime:** https://github.com/Corevelos/Corevelos-runtime
 
 ## Installation
 
@@ -249,11 +251,14 @@ npx skills add Corevelos/skills
 
 Or install offline via the CLI (`corevelos skills install`) or connect to Hosted MCP (`https://api.corevelos.com/mcp`, supporting `SEP-2640` `skills/list` + `list_skills`/`get_skill` fallback). The 11 canonical skills (including `corevelos-databases`) are also bundled under `corevelos/skills/` in this package for version-pinned skill extractors.
 
-## Related Packages
+## Related Packages & Ecosystem
 
-* **TypeScript SDK:** `npm install corevelos`
-* **CLI:** `npm install -g @corevelos/cli`
-* **MCP Server:** `npx -y @corevelos/mcp-server`
+* **Control Plane & Web Console:** [`Corevelos/Corevelos`](https://github.com/Corevelos/Corevelos) (self-hostable Apache-2.0)
+* **MicroVM Runtime:** [`Corevelos/Corevelos-runtime`](https://github.com/Corevelos/Corevelos-runtime) (Linux KVM / PVM)
+* **TypeScript SDK:** `npm install corevelos` ([`Corevelos/corevelos-sdk-typescript`](https://github.com/Corevelos/corevelos-sdk-typescript))
+* **CLI:** `npm install -g @corevelos/cli` ([`Corevelos/corevelos-cli`](https://github.com/Corevelos/corevelos-cli))
+* **MCP Server:** `npx -y @corevelos/mcp-server` ([`Corevelos/corevelos-mcp`](https://github.com/Corevelos/corevelos-mcp))
+* **Agent Skills:** `npx skills add Corevelos/skills` ([`Corevelos/skills`](https://github.com/Corevelos/skills))
 
 ---
 

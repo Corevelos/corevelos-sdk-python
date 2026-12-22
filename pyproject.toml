@@ -48,6 +48,8 @@ dependencies = [
 Homepage = "https://corevelos.com"
 Documentation = "https://corevelos.com/docs/sdk-cli"
 Repository = "https://github.com/Corevelos/corevelos-sdk-python"
+"Source Platform" = "https://github.com/Corevelos/Corevelos"
+Runtime = "https://github.com/Corevelos/Corevelos-runtime"
 Issues = "https://github.com/Corevelos/corevelos-sdk-python/issues"
 Changelog = "https://github.com/Corevelos/corevelos-sdk-python/blob/main/CHANGELOG.md"
 
