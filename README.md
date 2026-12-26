@@ -163,16 +163,16 @@ session.close()
 ## SSH access (direct SSH over WebSocket)
 
 SSH connects straight to the guest's `sshd` over WebSocket through CubeProxy
-(no shared raw-TCP gateway or token-as-username login). Requires an SSH-ready
-template:
+(no shared raw-TCP gateway or token-as-username login). Requires a template with the SSH overlay (first-party
+`corevelos-docker`, `corevelos-opencode`, or `corevelos-codex-cli`):
 
 ```python
 from pathlib import Path
 
-sandbox = Sandbox.create(template="corevelos-ssh")
+sandbox = Sandbox.create(template="corevelos-docker")
 
 token = sandbox.create_ssh_token(label="laptop", ttl_seconds=3600)
-key_path = Path("/tmp/corevelos-ssh-key")
+key_path = Path("/tmp/corevelos-docker-key")
 key_path.write_text(token["privateKey"])
 key_path.chmod(0o600)
 print(token["command"])  # corevelos sandbox ssh <sandboxId>
