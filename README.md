@@ -154,11 +154,39 @@ session.close()
 
 ## Lifecycle, Snapshots & Preview URLs
 
-* **Lifecycle:** `sandbox.pause()`, `sandbox.resume()`, `sandbox.refresh()`, `sandbox.set_timeout(...)`, `sandbox.fork()`, `sandbox.kill()`, `Sandbox.bulk_kill(...)`, `Sandbox.get_quota_summary()`, `Sandbox.list_groups()`
+* **Lifecycle:** `sandbox.pause()`, `sandbox.resume()`, `sandbox.refresh()`, `sandbox.resize(cpu=..., memory=...)`, `sandbox.set_timeout(...)`, `sandbox.fork()`, `sandbox.kill()`, `Sandbox.bulk_kill(...)`, `Sandbox.get_quota_summary()`, `Sandbox.list_groups()`
 * **Snapshots:** `snap = sandbox.create_snapshot(name="checkpoint", ttl_seconds=86400)`, `sandbox.rollback(snap["snapshotId"])`
 * **Preview URLs & Browser Tokens:** `sandbox.get_preview_url(3000, signed=True)`, `sandbox.create_preview_token(3000)`, `sandbox.create_scoped_token(scopes=[...])`, `sandbox.files.watch("/workspace")`
 * **SSH access (direct SSH over WebSocket):** `sandbox.create_ssh_token(...)`, `sandbox.list_ssh_tokens()`, `sandbox.revoke_ssh_token(token_id)`, `sandbox.revoke_all_ssh_tokens()`, `sandbox.create_ssh_key(public_key, label="ci")`, `sandbox.list_ssh_keys()`, `sandbox.revoke_ssh_key(key_id)`, `sandbox.revoke_all_ssh_keys()` (also on `AsyncSandbox`; see below)
 * **Observability & Cost:** `sandbox.get_metrics()`, `sandbox.get_logs()`, `sandbox.get_cost()`
+
+### Live CPU & memory resize
+
+`Sandbox.resize` (and `AsyncSandbox.resize`) scales a running sandbox's CPU
+and/or memory up in place. `cpu` is a whole-vCPU target in millicores
+(1000–64000, 1000-millicore steps); `memory` is a MiB target (128–262144,
+128-MiB steps). At least one target is required and an omitted dimension keeps
+its current allocation. Scale-up only: a paused, busy or capacity-exhausted
+sandbox raises `CorevelosApiError` with status `409`, over-ceiling targets raise
+`400`, and a runtime without live resize raises `503`.
+
+```python
+from corevelos import Sandbox
+
+sandbox = Sandbox.create(template="corevelos-base")
+try:
+    resized = sandbox.resize(cpu=4000, memory=8192)
+    print(resized["cpuCount"], resized["memoryMB"])  # 4 8192
+
+    # Partial resize keeps the other dimension unchanged.
+    bigger_memory = sandbox.resize(memory=16384)
+    print(bigger_memory["cpuCount"], bigger_memory["memoryMB"])
+finally:
+    sandbox.kill()
+```
+
+The same method is available on `AsyncSandbox` as
+`await sandbox.resize(cpu=..., memory=...)`.
 
 ## SSH access (direct SSH over WebSocket)
 

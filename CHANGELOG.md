@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Added `Sandbox.resize(cpu=..., memory=...)` and `AsyncSandbox.resize(cpu=..., memory=...)` for live CPU/memory scale-up on a running sandbox via `POST /api/v1/sandboxes/{sandboxId}/resize`. `cpu` is a whole-vCPU target in millicores (1000–64000, 1000-millicore steps) and `memory` is a MiB target (128–262144, 128-MiB steps); at least one is required, omitted dimensions are preserved, and responses are validated for `sandboxId`, `cpuCount`, and `memoryMB`. Empty calls raise `ValueError`; server 400/404/409/503 errors propagate as `CorevelosApiError`. Added sync/async mock-HTTP tests and a README example.
+
 ## 1.8.0 (2026-12-26)
 
 - Updated `Sandbox` and `AsyncSandbox` SSH access methods for direct SSH over WebSocket to guest `sshd` through CubeProxy: `create_ssh_token` now returns a one-time OpenSSH `privateKey` plus `host`, `port`, `username`, `proxyCommand`, and `command` (no bearer `token`); `create_ssh_key` returns `proxyCommand` and `command`; list responses include optional `sshAccess` (`domain`, `wsPort`, `publicPort`, `username`, `proxyCommand`) alongside the legacy optional `gateway`. Revoking a grant removes the injected key from the guest's `/root/.ssh/authorized_keys`.

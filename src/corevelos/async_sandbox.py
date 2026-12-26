@@ -524,6 +524,34 @@ class AsyncSandbox:
         assert result is not None
         return result
 
+    async def resize(
+        self, *, cpu: Optional[int] = None, memory: Optional[int] = None
+    ) -> dict[str, Any]:
+        """Scale a running sandbox's CPU and/or memory up in place.
+
+        ``cpu`` is a whole-vCPU target in millicores (1000–64000, 1000-millicore
+        steps); ``memory`` is a MiB target (128–262144, 128-MiB steps). At least
+        one target is required and an omitted dimension keeps its current
+        allocation. Scale-up only: paused, busy, over-ceiling or
+        capacity-exhausted targets raise ``CorevelosApiError`` (409/400); a
+        runtime without live resize raises 503.
+        """
+        if cpu is None and memory is None:
+            raise ValueError("resize requires at least one of cpu or memory")
+        body: dict[str, Any] = {}
+        if cpu is not None:
+            body["cpu"] = cpu
+        if memory is not None:
+            body["memory"] = memory
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/resize"),
+            required=("sandboxId", "cpuCount", "memoryMB"),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
     async def pause(self) -> dict[str, Any]:
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, "/pause"),
