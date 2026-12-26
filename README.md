@@ -222,6 +222,29 @@ with CorevelosClient() as client:
 
 `AsyncByoc` mirrors the full `Byoc` surface for `AsyncCorevelosClient`.
 
+## CI runners (GitHub Actions jobs)
+
+`Ci` covers the CI runner surface (`/api/v1/ci`) on deployments with the
+Corevelos CI GitHub App configured:
+
+```python
+from corevelos import Ci, CorevelosClient
+
+with CorevelosClient() as client:
+    ci = Ci(client)
+    overview = ci.overview()  # configured, installations, runner sizes/limits, stats, recentJobs
+    jobs = ci.list_jobs(status="active", repository="acme/app", limit=10)
+    job = ci.get_job(jobs["jobs"][0]["jobId"])  # includes the event timeline
+    logs = ci.logs(job["jobId"])  # bounded GitHub logs; available=False carries a reason
+    public = ci.get_public_repos()  # allowPublicRepos, allowAnyonePublicRepos, publicRepoUsers
+```
+
+`overview`, `list_jobs`, `get_job`, `logs`, and `get_public_repos` work with a
+normal project-bound `cv_` API key. `update_public_repos`, `connect_github`, and
+`disconnect_github` are session-only mutations for workspace owner/administrator
+interactive sessions; calls authenticated with an API key raise
+`CorevelosApiError` with status 403 (use the console or CLI for those actions).
+
 ## Managed PostgreSQL 17 & App Hosting
 
 ```python

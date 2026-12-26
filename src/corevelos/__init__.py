@@ -10,6 +10,7 @@ from .account import Billing, Keys, Snapshots, Templates, Tenants, Volumes, get_
 from ._modules import Commands, Files, Pty
 from .async_sandbox import AsyncCommands, AsyncFiles, AsyncSandbox
 from .byoc import AsyncByoc, Byoc
+from .ci import Ci
 from .databases import AsyncDatabases, Databases
 from .hosting import Hosting
 from .sandbox import NEVER_TIMEOUT, Sandbox
@@ -33,6 +34,7 @@ __all__ = [
     "AsyncCommands",
     "AsyncFiles",
     "Byoc",
+    "Ci",
     "CorevelosApiError",
     "CorevelosClient",
     "CorevelosContractError",
