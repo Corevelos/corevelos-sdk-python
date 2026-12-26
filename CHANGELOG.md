@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.1 (2026-12-26)
+
+### Added
+
+- `create_ssh_token()` and `add_ssh_key()` responses now document the optional per-sandbox `hostKey` (SSH host public key returned on first grant; pin it in `known_hosts`).
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-sdk-py/1.9.1`.
+
+
 ## 1.9.0 (2026-12-26)
 
 ### Added

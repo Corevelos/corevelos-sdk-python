@@ -752,7 +752,7 @@ class Sandbox:
         guest. Save it locally with ``0o600`` permissions because it is never
         returned again. The response also carries ``host``
         (``8081-<sandboxId>.<domain>``), ``port`` (443), ``username``
-        (``root``), ``proxyCommand``, and a ready-to-run ``command``
+        (``root``), optional ``hostKey`` (per-sandbox SSH host public key returned on first grant; pin it in ``known_hosts``), ``proxyCommand``, and a ready-to-run ``command``
         (``corevelos sandbox ssh <sandboxId>``) for direct SSH over WebSocket
         through CubeProxy.
         """
