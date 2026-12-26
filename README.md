@@ -157,6 +157,7 @@ session.close()
 * **Lifecycle:** `sandbox.pause()`, `sandbox.resume()`, `sandbox.refresh()`, `sandbox.set_timeout(...)`, `sandbox.fork()`, `sandbox.kill()`, `Sandbox.bulk_kill(...)`, `Sandbox.get_quota_summary()`, `Sandbox.list_groups()`
 * **Snapshots:** `snap = sandbox.create_snapshot(name="checkpoint", ttl_seconds=86400)`, `sandbox.rollback(snap["snapshotId"])`
 * **Preview URLs & Browser Tokens:** `sandbox.get_preview_url(3000, signed=True)`, `sandbox.create_preview_token(3000)`, `sandbox.create_scoped_token(scopes=[...])`, `sandbox.files.watch("/workspace")`
+* **SSH Gateway:** `sandbox.create_ssh_token(label="laptop", ttl_seconds=3600)`, `sandbox.list_ssh_tokens()`, `sandbox.revoke_ssh_token(token_id)`, `sandbox.revoke_all_ssh_tokens()`, `sandbox.create_ssh_key(public_key, label="ci")`, `sandbox.list_ssh_keys()`, `sandbox.revoke_ssh_key(key_id)`, `sandbox.revoke_all_ssh_keys()` (also on `AsyncSandbox`)
 * **Observability & Cost:** `sandbox.get_metrics()`, `sandbox.get_logs()`, `sandbox.get_cost()`
 
 ## Platform & Account Surfaces

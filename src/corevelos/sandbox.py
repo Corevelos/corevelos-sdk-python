@@ -15,6 +15,7 @@ the REST API returned.
 from __future__ import annotations
 
 from typing import Any, Callable, Iterator, Mapping, Optional
+from urllib.parse import quote
 import uuid
 
 from ._client import CorevelosApiError, CorevelosClient, CorevelosContractError
@@ -26,7 +27,7 @@ NEVER_TIMEOUT = -1
 
 
 def _sandbox_path(sandbox_id: str, suffix: str = "") -> str:
-    return f"{_API}/{sandbox_id}{suffix}"
+    return f"{_API}/{quote(sandbox_id, safe='')}{suffix}"
 
 
 def _serialize_metadata_filter(
@@ -707,6 +708,91 @@ class Sandbox:
             required=("sandboxId", "token", "scopes", "expiresAt"),
             method="POST",
             body=body,
+        )
+
+    # ── SSH gateway credentials ───────────────────────────────────────────────
+
+    def create_ssh_token(
+        self,
+        *,
+        label: Optional[str] = None,
+        ttl_seconds: int = 3600,
+    ) -> dict[str, Any]:
+        """Mint a one-time plaintext SSH gateway token (``cvssh_...``)."""
+        body: dict[str, Any] = {"ttlSeconds": ttl_seconds}
+        if label is not None:
+            body["label"] = label
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-tokens"),
+            required=("record", "token", "host", "port", "username", "command"),
+            method="POST",
+            body=body,
+        )
+
+    def list_ssh_tokens(self) -> dict[str, Any]:
+        """List SSH gateway tokens for this sandbox (record and gateway summaries)."""
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-tokens"),
+            required=("items",),
+        )
+
+    def revoke_ssh_token(self, token_id: str) -> dict[str, Any]:
+        """Revoke one SSH gateway token by id."""
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, f"/ssh-tokens/{quote(token_id, safe='')}"),
+            required=("revoked",),
+            method="DELETE",
+        )
+
+    def revoke_all_ssh_tokens(self) -> dict[str, Any]:
+        """Revoke every active SSH gateway token for this sandbox."""
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-tokens"),
+            required=("revoked",),
+            method="DELETE",
+        )
+
+    def create_ssh_key(
+        self,
+        public_key: str,
+        *,
+        label: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Register an OpenSSH public key for SSH gateway access."""
+        body: dict[str, Any] = {"publicKey": public_key}
+        if label is not None:
+            body["label"] = label
+        if ttl_seconds is not None:
+            body["ttlSeconds"] = ttl_seconds
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-keys"),
+            required=("record", "host", "port", "username"),
+            method="POST",
+            body=body,
+        )
+
+    def list_ssh_keys(self) -> dict[str, Any]:
+        """List SSH gateway public keys for this sandbox (records and gateway)."""
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-keys"),
+            required=("items",),
+        )
+
+    def revoke_ssh_key(self, key_id: str) -> dict[str, Any]:
+        """Revoke one SSH gateway public key by id."""
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, f"/ssh-keys/{quote(key_id, safe='')}"),
+            required=("revoked",),
+            method="DELETE",
+        )
+
+    def revoke_all_ssh_keys(self) -> dict[str, Any]:
+        """Revoke every active SSH gateway public key for this sandbox."""
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-keys"),
+            required=("revoked",),
+            method="DELETE",
         )
 
     def get_preview_url(

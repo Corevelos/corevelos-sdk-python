@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0 (2026-12-26)
+
+- Added SSH gateway methods on `Sandbox` and `AsyncSandbox`: `create_ssh_token`, `list_ssh_tokens`, `revoke_ssh_token`, `revoke_all_ssh_tokens`, `create_ssh_key`, `list_ssh_keys`, `revoke_ssh_key`, and `revoke_all_ssh_keys`, with tests and README documentation.
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-sdk-py/1.6.0`.
+
 ## 1.5.0 (2026-12-21)
 
 - Fixed `Hosting.suggest_github_port` request payload to wrap GitHub source fields inside `source: { kind: "github", ... }` and added `builder`, `dockerfile`, and `command` parameters (matching `HostedPortSuggestionRequestSchema`).

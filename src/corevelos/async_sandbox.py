@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, AsyncIterator, Mapping, Optional, Sequence
+from urllib.parse import quote
 import uuid
 
 from ._client import AsyncCorevelosClient, CorevelosApiError, CorevelosContractError
@@ -11,7 +12,7 @@ _API = "/api/v1/sandboxes"
 
 
 def _sandbox_path(sandbox_id: str, suffix: str = "") -> str:
-    return f"{_API}/{sandbox_id}{suffix}"
+    return f"{_API}/{quote(sandbox_id, safe='')}{suffix}"
 
 
 def _serialize_metadata_filter(
@@ -763,6 +764,107 @@ class AsyncSandbox:
             required=("sandboxId", "token", "scopes", "expiresAt"),
             method="POST",
             body=body,
+        )
+        assert result is not None
+        return result
+
+    # ── SSH gateway credentials ───────────────────────────────────────────────
+
+    async def create_ssh_token(
+        self,
+        *,
+        label: Optional[str] = None,
+        ttl_seconds: int = 3600,
+    ) -> dict[str, Any]:
+        """Mint a one-time plaintext SSH gateway token (``cvssh_...``)."""
+        body: dict[str, Any] = {"ttlSeconds": ttl_seconds}
+        if label is not None:
+            body["label"] = label
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-tokens"),
+            required=("record", "token", "host", "port", "username", "command"),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
+    async def list_ssh_tokens(self) -> dict[str, Any]:
+        """List SSH gateway tokens for this sandbox (record and gateway summaries)."""
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-tokens"),
+            required=("items",),
+        )
+        assert result is not None
+        return result
+
+    async def revoke_ssh_token(self, token_id: str) -> dict[str, Any]:
+        """Revoke one SSH gateway token by id."""
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, f"/ssh-tokens/{quote(token_id, safe='')}"),
+            required=("revoked",),
+            method="DELETE",
+        )
+        assert result is not None
+        return result
+
+    async def revoke_all_ssh_tokens(self) -> dict[str, Any]:
+        """Revoke every active SSH gateway token for this sandbox."""
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-tokens"),
+            required=("revoked",),
+            method="DELETE",
+        )
+        assert result is not None
+        return result
+
+    async def create_ssh_key(
+        self,
+        public_key: str,
+        *,
+        label: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Register an OpenSSH public key for SSH gateway access."""
+        body: dict[str, Any] = {"publicKey": public_key}
+        if label is not None:
+            body["label"] = label
+        if ttl_seconds is not None:
+            body["ttlSeconds"] = ttl_seconds
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-keys"),
+            required=("record", "host", "port", "username"),
+            method="POST",
+            body=body,
+        )
+        assert result is not None
+        return result
+
+    async def list_ssh_keys(self) -> dict[str, Any]:
+        """List SSH gateway public keys for this sandbox (records and gateway)."""
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-keys"),
+            required=("items",),
+        )
+        assert result is not None
+        return result
+
+    async def revoke_ssh_key(self, key_id: str) -> dict[str, Any]:
+        """Revoke one SSH gateway public key by id."""
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, f"/ssh-keys/{quote(key_id, safe='')}"),
+            required=("revoked",),
+            method="DELETE",
+        )
+        assert result is not None
+        return result
+
+    async def revoke_all_ssh_keys(self) -> dict[str, Any]:
+        """Revoke every active SSH gateway public key for this sandbox."""
+        result = await self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-keys"),
+            required=("revoked",),
+            method="DELETE",
         )
         assert result is not None
         return result
