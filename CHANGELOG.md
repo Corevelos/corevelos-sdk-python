@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-26)
 
 ### Added
 
 - Added `Sandbox.resize(cpu=..., memory=...)` and `AsyncSandbox.resize(cpu=..., memory=...)` for live CPU/memory scale-up on a running sandbox via `POST /api/v1/sandboxes/{sandboxId}/resize`. `cpu` is a whole-vCPU target in millicores (1000–64000, 1000-millicore steps) and `memory` is a MiB target (128–262144, 128-MiB steps); at least one is required, omitted dimensions are preserved, and responses are validated for `sandboxId`, `cpuCount`, and `memoryMB`. Empty calls raise `ValueError`; server 400/404/409/503 errors propagate as `CorevelosApiError`. Added sync/async mock-HTTP tests and a README example.
+
+### Changed
+
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-sdk-py/1.9.0`.
 
 ## 1.8.0 (2026-12-26)
 
