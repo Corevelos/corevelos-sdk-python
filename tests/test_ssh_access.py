@@ -1,4 +1,4 @@
-"""Unit tests for the Sandbox/AsyncSandbox SSH gateway credential methods."""
+"""Unit tests for Sandbox/AsyncSandbox direct SSH-over-WebSocket access methods."""
 from __future__ import annotations
 
 import asyncio
@@ -7,10 +7,42 @@ import json
 from threading import Thread
 from typing import Any
 
-from corevelos import AsyncCorevelosClient, AsyncSandbox, CorevelosClient, Sandbox
+import pytest
+
+from corevelos import AsyncCorevelosClient, AsyncSandbox, CorevelosClient, CorevelosContractError, Sandbox
 
 _NOW = "2026-12-26T00:00:00.000Z"
 _PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@example.test"
+_PRIVATE_KEY_PEM = (
+    "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+    "ZmFrZS10ZXN0LWtleS1tYXRlcmlhbA==\n"
+    "-----END OPENSSH PRIVATE KEY-----\n"
+)
+_HOST = "8081-sbx-1.ssh.corevelos.test"
+_PROXY_COMMAND = "corevelos sandbox ssh-proxy sbx/1"
+_SSH_ACCESS = {
+    "domain": "ssh.corevelos.test",
+    "wsPort": 8081,
+    "publicPort": 443,
+    "username": "root",
+    "proxyCommand": _PROXY_COMMAND,
+}
+
+
+def _record(label: Any, ttl_seconds: Any, *, key: bool = False) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "id": "sshkey_1" if key else "sshtok_1",
+        "sandboxId": "sbx/1",
+        "label": label,
+        "createdAt": _NOW,
+        "expiresAt": _NOW if ttl_seconds is not None else None,
+        "revokedAt": None,
+        "lastUsedAt": None,
+        "active": True,
+    }
+    if key:
+        record["fingerprint"] = "SHA256:testfingerprint"
+    return record
 
 
 def _start_ssh_mock_server():
@@ -45,21 +77,13 @@ def _start_ssh_mock_server():
                 self._send_json(
                     201,
                     {
-                        "record": {
-                            "id": "sshtok_1",
-                            "sandboxId": "sbx/1",
-                            "label": label,
-                            "createdAt": _NOW,
-                            "expiresAt": _NOW if ttl_seconds is not None else None,
-                            "revokedAt": None,
-                            "lastUsedAt": None,
-                            "active": True,
-                        },
-                        "token": "cvssh_onetime_secret",
-                        "host": "ssh.corevelos.test",
-                        "port": 2222,
-                        "username": "sbx/1",
-                        "command": "ssh -p 2222 sbx/1@ssh.corevelos.test",
+                        "record": _record(label, ttl_seconds),
+                        "privateKey": _PRIVATE_KEY_PEM,
+                        "host": _HOST,
+                        "port": 443,
+                        "username": "root",
+                        "proxyCommand": _PROXY_COMMAND,
+                        "command": "corevelos sandbox ssh sbx/1",
                     },
                 )
             elif path.endswith("/ssh-tokens") and method == "GET":
@@ -68,17 +92,11 @@ def _start_ssh_mock_server():
                     {
                         "items": [
                             {
-                                "id": "sshtok_1",
-                                "sandboxId": "sbx/1",
-                                "label": "laptop",
-                                "createdAt": _NOW,
-                                "expiresAt": _NOW,
-                                "revokedAt": None,
-                                "lastUsedAt": None,
-                                "active": True,
+                                **_record("laptop", _NOW),
+                                "lastUsedAt": _NOW,
                             }
                         ],
-                        "gateway": {"host": "ssh.corevelos.test", "port": 2222},
+                        "sshAccess": _SSH_ACCESS,
                     },
                 )
             elif "/ssh-tokens/" in path and method == "DELETE":
@@ -91,20 +109,15 @@ def _start_ssh_mock_server():
                 self._send_json(
                     201,
                     {
-                        "record": {
-                            "id": "sshkey_1",
-                            "sandboxId": "sbx/1",
-                            "label": label,
-                            "fingerprint": "SHA256:testfingerprint",
-                            "createdAt": _NOW,
-                            "expiresAt": _NOW if ttl_seconds is not None else None,
-                            "revokedAt": None,
-                            "lastUsedAt": None,
-                            "active": True,
-                        },
-                        "host": "ssh.corevelos.test",
-                        "port": 2222,
-                        "username": "sbx/1",
+                        "record": _record(label, ttl_seconds, key=True),
+                        "host": _HOST,
+                        "port": 443,
+                        "username": "root",
+                        "proxyCommand": _PROXY_COMMAND,
+                        "command": (
+                            "ssh -i ~/.ssh/id_ed25519 -o "
+                            f"ProxyCommand='{_PROXY_COMMAND}' root@sbx/1"
+                        ),
                     },
                 )
             elif path.endswith("/ssh-keys") and method == "GET":
@@ -113,18 +126,11 @@ def _start_ssh_mock_server():
                     {
                         "items": [
                             {
-                                "id": "sshkey_1",
-                                "sandboxId": "sbx/1",
-                                "label": "ci",
-                                "fingerprint": "SHA256:testfingerprint",
-                                "createdAt": _NOW,
-                                "expiresAt": None,
-                                "revokedAt": None,
-                                "lastUsedAt": None,
-                                "active": True,
+                                **_record("ci", None, key=True),
+                                "lastUsedAt": _NOW,
                             }
                         ],
-                        "gateway": {"host": "ssh.corevelos.test", "port": 2222},
+                        "sshAccess": _SSH_ACCESS,
                     },
                 )
             elif "/ssh-keys/" in path and method == "DELETE":
@@ -154,11 +160,15 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
             sandbox = Sandbox("sbx/1", client)
 
             minted = sandbox.create_ssh_token()
-            assert minted["token"] == "cvssh_onetime_secret"
-            assert minted["token"].startswith("cvssh_")
+            assert minted["privateKey"] == _PRIVATE_KEY_PEM
+            assert "token" not in minted
             assert minted["record"]["id"] == "sshtok_1"
             assert minted["record"]["active"] is True
-            assert minted["command"].startswith("ssh ")
+            assert minted["host"] == _HOST
+            assert minted["port"] == 443
+            assert minted["username"] == "root"
+            assert minted["proxyCommand"] == _PROXY_COMMAND
+            assert minted["command"] == "corevelos sandbox ssh sbx/1"
             assert recorded[-1] == (
                 "POST",
                 f"{base_path}/ssh-tokens",
@@ -174,7 +184,8 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
 
             listed = sandbox.list_ssh_tokens()
             assert listed["items"][0]["id"] == "sshtok_1"
-            assert listed["gateway"] == {"host": "ssh.corevelos.test", "port": 2222}
+            assert listed["sshAccess"] == _SSH_ACCESS
+            assert "gateway" not in listed
             assert recorded[-1] == ("GET", f"{base_path}/ssh-tokens", None)
 
             assert sandbox.revoke_ssh_token("tok/1") == {"revoked": True}
@@ -185,7 +196,12 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
 
             key = sandbox.create_ssh_key(_PUBLIC_KEY)
             assert key["record"]["fingerprint"] == "SHA256:testfingerprint"
-            assert key["port"] == 2222
+            assert key["port"] == 443
+            assert key["username"] == "root"
+            assert key["host"] == _HOST
+            assert key["proxyCommand"] == _PROXY_COMMAND
+            assert key["command"].startswith("ssh -i ")
+            assert f"ProxyCommand='{_PROXY_COMMAND}'" in key["command"]
             assert recorded[-1] == (
                 "POST",
                 f"{base_path}/ssh-keys",
@@ -201,7 +217,8 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
 
             keys = sandbox.list_ssh_keys()
             assert keys["items"][0]["fingerprint"] == "SHA256:testfingerprint"
-            assert keys["gateway"] == {"host": "ssh.corevelos.test", "port": 2222}
+            assert keys["sshAccess"] == _SSH_ACCESS
+            assert "gateway" not in keys
             assert recorded[-1] == ("GET", f"{base_path}/ssh-keys", None)
 
             assert sandbox.revoke_ssh_key("key/1") == {"revoked": True}
@@ -224,8 +241,10 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
             sandbox = AsyncSandbox("sbx/1", client)
 
             minted = await sandbox.create_ssh_token()
-            assert minted["token"] == "cvssh_onetime_secret"
+            assert minted["privateKey"] == _PRIVATE_KEY_PEM
+            assert "token" not in minted
             assert minted["record"]["active"] is True
+            assert minted["proxyCommand"] == _PROXY_COMMAND
             assert recorded[-1] == (
                 "POST",
                 f"{base_path}/ssh-tokens",
@@ -241,7 +260,8 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
 
             listed = await sandbox.list_ssh_tokens()
             assert listed["items"][0]["id"] == "sshtok_1"
-            assert listed["gateway"] == {"host": "ssh.corevelos.test", "port": 2222}
+            assert listed["sshAccess"] == _SSH_ACCESS
+            assert "gateway" not in listed
             assert recorded[-1] == ("GET", f"{base_path}/ssh-tokens", None)
 
             assert await sandbox.revoke_ssh_token("tok/1") == {"revoked": True}
@@ -252,7 +272,9 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
 
             key = await sandbox.create_ssh_key(_PUBLIC_KEY)
             assert key["record"]["fingerprint"] == "SHA256:testfingerprint"
-            assert key["username"] == "sbx/1"
+            assert key["username"] == "root"
+            assert key["proxyCommand"] == _PROXY_COMMAND
+            assert key["command"].startswith("ssh -i ")
             assert recorded[-1] == (
                 "POST",
                 f"{base_path}/ssh-keys",
@@ -268,7 +290,8 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
 
             keys = await sandbox.list_ssh_keys()
             assert keys["items"][0]["fingerprint"] == "SHA256:testfingerprint"
-            assert keys["gateway"] == {"host": "ssh.corevelos.test", "port": 2222}
+            assert keys["sshAccess"] == _SSH_ACCESS
+            assert "gateway" not in keys
             assert recorded[-1] == ("GET", f"{base_path}/ssh-keys", None)
 
             assert await sandbox.revoke_ssh_key("key/1") == {"revoked": True}
@@ -279,6 +302,67 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
 
     try:
         asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_ssh_responses_require_direct_wss_contract_fields() -> None:
+    """Legacy token/gateway response shapes must fail the new required fields."""
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args: Any) -> None:
+            pass
+
+        def _handle(self) -> None:
+            length = int(self.headers.get("content-length") or 0)
+            if length:
+                self.rfile.read(length)
+            if self.command == "POST" and self.path.endswith("/ssh-tokens"):
+                payload: dict[str, Any] = {
+                    "record": _record("laptop", 3600),
+                    "token": "cvssh_legacy",
+                    "host": "ssh.corevelos.test",
+                    "port": 2222,
+                    "username": "cvssh_legacy",
+                    "command": "ssh -p 2222 cvssh_legacy@ssh.corevelos.test",
+                }
+            elif self.command == "POST" and self.path.endswith("/ssh-keys"):
+                payload = {
+                    "record": _record("laptop", None, key=True),
+                    "host": "ssh.corevelos.test",
+                    "port": 2222,
+                    "username": "sbx/1",
+                }
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            raw = json.dumps(payload).encode()
+            self.send_response(201)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        do_GET = _handle
+        do_POST = _handle
+        do_DELETE = _handle
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with CorevelosClient(f"http://127.0.0.1:{server.server_port}", "cv_test_token") as client:
+            sandbox = Sandbox("sbx/1", client)
+            with pytest.raises(CorevelosContractError) as token_error:
+                sandbox.create_ssh_token()
+            assert "privateKey" in token_error.value.missing
+            assert "proxyCommand" in token_error.value.missing
+
+            with pytest.raises(CorevelosContractError) as key_error:
+                sandbox.create_ssh_key(_PUBLIC_KEY)
+            assert "proxyCommand" in key_error.value.missing
+            assert "command" in key_error.value.missing
     finally:
         server.shutdown()
         thread.join(timeout=5)

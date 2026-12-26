@@ -157,8 +157,45 @@ session.close()
 * **Lifecycle:** `sandbox.pause()`, `sandbox.resume()`, `sandbox.refresh()`, `sandbox.set_timeout(...)`, `sandbox.fork()`, `sandbox.kill()`, `Sandbox.bulk_kill(...)`, `Sandbox.get_quota_summary()`, `Sandbox.list_groups()`
 * **Snapshots:** `snap = sandbox.create_snapshot(name="checkpoint", ttl_seconds=86400)`, `sandbox.rollback(snap["snapshotId"])`
 * **Preview URLs & Browser Tokens:** `sandbox.get_preview_url(3000, signed=True)`, `sandbox.create_preview_token(3000)`, `sandbox.create_scoped_token(scopes=[...])`, `sandbox.files.watch("/workspace")`
-* **SSH Gateway:** `sandbox.create_ssh_token(label="laptop", ttl_seconds=3600)`, `sandbox.list_ssh_tokens()`, `sandbox.revoke_ssh_token(token_id)`, `sandbox.revoke_all_ssh_tokens()`, `sandbox.create_ssh_key(public_key, label="ci")`, `sandbox.list_ssh_keys()`, `sandbox.revoke_ssh_key(key_id)`, `sandbox.revoke_all_ssh_keys()` (also on `AsyncSandbox`)
+* **SSH access (direct SSH over WebSocket):** `sandbox.create_ssh_token(...)`, `sandbox.list_ssh_tokens()`, `sandbox.revoke_ssh_token(token_id)`, `sandbox.revoke_all_ssh_tokens()`, `sandbox.create_ssh_key(public_key, label="ci")`, `sandbox.list_ssh_keys()`, `sandbox.revoke_ssh_key(key_id)`, `sandbox.revoke_all_ssh_keys()` (also on `AsyncSandbox`; see below)
 * **Observability & Cost:** `sandbox.get_metrics()`, `sandbox.get_logs()`, `sandbox.get_cost()`
+
+## SSH access (direct SSH over WebSocket)
+
+SSH connects straight to the guest's `sshd` over WebSocket through CubeProxy
+(no shared raw-TCP gateway or token-as-username login). Requires an SSH-ready
+template:
+
+```python
+from pathlib import Path
+
+sandbox = Sandbox.create(template="corevelos-ssh")
+
+token = sandbox.create_ssh_token(label="laptop", ttl_seconds=3600)
+key_path = Path("/tmp/corevelos-ssh-key")
+key_path.write_text(token["privateKey"])
+key_path.chmod(0o600)
+print(token["command"])  # corevelos sandbox ssh <sandboxId>
+print(token["host"], token["port"], token["username"])  # 8081-<sandboxId>.<domain> 443 root
+print(token["proxyCommand"])  # corevelos sandbox ssh-proxy <sandboxId>
+
+key = sandbox.create_ssh_key(
+    Path("~/.ssh/id_ed25519.pub").expanduser().read_text().strip(),
+    label="laptop",
+)
+print(key["command"])  # ssh -i <your-private-key> -o ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>' root@<sandboxId>
+
+listing = sandbox.list_ssh_keys()
+items = listing["items"]  # metadata only; private keys are never listed
+ssh_access = listing.get("sshAccess")  # domain, wsPort, publicPort, username, proxyCommand
+sandbox.revoke_ssh_token(token["record"]["id"])
+```
+
+`create_ssh_token` returns the one-time `privateKey` only once; its public half
+is injected into the guest's `/root/.ssh/authorized_keys` and expires at the
+guest with the token TTL. `create_ssh_key` injects a customer-owned public key
+into the guest's `authorized_keys`; the matching private key never leaves your
+machine. Revoking removes the injected key from the guest.
 
 ## Platform & Account Surfaces
 

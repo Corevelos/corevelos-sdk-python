@@ -768,7 +768,7 @@ class AsyncSandbox:
         assert result is not None
         return result
 
-    # ── SSH gateway credentials ───────────────────────────────────────────────
+    # ── SSH access (direct SSH over WebSocket) ────────────────────────────────
 
     async def create_ssh_token(
         self,
@@ -776,13 +776,32 @@ class AsyncSandbox:
         label: Optional[str] = None,
         ttl_seconds: int = 3600,
     ) -> dict[str, Any]:
-        """Mint a one-time plaintext SSH gateway token (``cvssh_...``)."""
+        """Mint a short-lived SSH token for direct SSH to this sandbox.
+
+        The returned ``privateKey`` is a one-time OpenSSH private key (PEM)
+        whose public half is injected into the guest's
+        ``/root/.ssh/authorized_keys`` and expires with the token TTL at the
+        guest. Save it locally with ``0o600`` permissions because it is never
+        returned again. The response also carries ``host``
+        (``8081-<sandboxId>.<domain>``), ``port`` (443), ``username``
+        (``root``), ``proxyCommand``, and a ready-to-run ``command``
+        (``corevelos sandbox ssh <sandboxId>``) for direct SSH over WebSocket
+        through CubeProxy.
+        """
         body: dict[str, Any] = {"ttlSeconds": ttl_seconds}
         if label is not None:
             body["label"] = label
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-tokens"),
-            required=("record", "token", "host", "port", "username", "command"),
+            required=(
+                "record",
+                "privateKey",
+                "host",
+                "port",
+                "username",
+                "proxyCommand",
+                "command",
+            ),
             method="POST",
             body=body,
         )
@@ -790,7 +809,13 @@ class AsyncSandbox:
         return result
 
     async def list_ssh_tokens(self) -> dict[str, Any]:
-        """List SSH gateway tokens for this sandbox (record and gateway summaries)."""
+        """List SSH token grants for this sandbox (metadata only).
+
+        Returns ``items`` plus ``sshAccess`` (``domain``, ``wsPort``,
+        ``publicPort``, ``username``, ``proxyCommand``) when SSH access is
+        enabled on the deployment. A legacy ``gateway`` field may be present
+        on older deployments. Private keys are never listed.
+        """
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-tokens"),
             required=("items",),
@@ -799,7 +824,12 @@ class AsyncSandbox:
         return result
 
     async def revoke_ssh_token(self, token_id: str) -> dict[str, Any]:
-        """Revoke one SSH gateway token by id."""
+        """Revoke one SSH token grant by id.
+
+        Revocation removes the injected public key from the guest's
+        ``/root/.ssh/authorized_keys``: existing connections are not cut
+        mid-stream, and new logins with that key fail.
+        """
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, f"/ssh-tokens/{quote(token_id, safe='')}"),
             required=("revoked",),
@@ -809,7 +839,7 @@ class AsyncSandbox:
         return result
 
     async def revoke_all_ssh_tokens(self) -> dict[str, Any]:
-        """Revoke every active SSH gateway token for this sandbox."""
+        """Revoke every SSH token grant for this sandbox and remove their injected public keys from the guest."""
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-tokens"),
             required=("revoked",),
@@ -825,7 +855,17 @@ class AsyncSandbox:
         label: Optional[str] = None,
         ttl_seconds: Optional[int] = None,
     ) -> dict[str, Any]:
-        """Register an OpenSSH public key for SSH gateway access."""
+        """Authorize a customer-owned OpenSSH public key for direct SSH to this sandbox.
+
+        The public key is injected into the guest's
+        ``/root/.ssh/authorized_keys``; connect as ``root`` to
+        ``8081-<sandboxId>.<domain>`` on port 443 using the returned
+        ``proxyCommand`` and ``command`` (``ssh -i <your-private-key> -o
+        ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>'
+        root@<sandboxId>``) through CubeProxy. The matching private key never
+        leaves your machine. Returns ``record``, ``host``, ``port``,
+        ``username``, ``proxyCommand``, and ``command``.
+        """
         body: dict[str, Any] = {"publicKey": public_key}
         if label is not None:
             body["label"] = label
@@ -833,7 +873,7 @@ class AsyncSandbox:
             body["ttlSeconds"] = ttl_seconds
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-keys"),
-            required=("record", "host", "port", "username"),
+            required=("record", "host", "port", "username", "proxyCommand", "command"),
             method="POST",
             body=body,
         )
@@ -841,7 +881,13 @@ class AsyncSandbox:
         return result
 
     async def list_ssh_keys(self) -> dict[str, Any]:
-        """List SSH gateway public keys for this sandbox (records and gateway)."""
+        """List authorized OpenSSH public key grants for this sandbox (metadata only).
+
+        Returns ``items`` plus ``sshAccess`` (``domain``, ``wsPort``,
+        ``publicPort``, ``username``, ``proxyCommand``) when SSH access is
+        enabled on the deployment. A legacy ``gateway`` field may be present
+        on older deployments. Private keys are never listed.
+        """
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-keys"),
             required=("items",),
@@ -850,7 +896,7 @@ class AsyncSandbox:
         return result
 
     async def revoke_ssh_key(self, key_id: str) -> dict[str, Any]:
-        """Revoke one SSH gateway public key by id."""
+        """Revoke one authorized OpenSSH public key by id and remove it from the guest's ``authorized_keys``."""
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, f"/ssh-keys/{quote(key_id, safe='')}"),
             required=("revoked",),
@@ -860,7 +906,7 @@ class AsyncSandbox:
         return result
 
     async def revoke_all_ssh_keys(self) -> dict[str, Any]:
-        """Revoke every active SSH gateway public key for this sandbox."""
+        """Revoke every authorized OpenSSH public key for this sandbox and remove them from the guest's ``authorized_keys``."""
         result = await self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-keys"),
             required=("revoked",),

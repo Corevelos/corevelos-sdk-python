@@ -160,7 +160,7 @@ def test_v140_byoc_sync_and_async_surface():
         asyncio.run(run_async())
 
         # Verify client version header and camelCase wire payloads
-        assert all(tag == "corevelos-sdk-py/1.7.0" for _, _, _, tag in recorded)
+        assert all(tag == "corevelos-sdk-py/1.8.0" for _, _, _, tag in recorded)
         pricing_path = next(p for m, p, _, _ in recorded if m == "GET" and p.startswith("/api/v1/byoc/pricing"))
         assert "ramGib=32" in pricing_path
         assert "connectedDays=15" in pricing_path

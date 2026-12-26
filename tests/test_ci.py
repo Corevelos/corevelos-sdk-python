@@ -286,8 +286,8 @@ def test_ci_http_round_trips_and_session_only_403() -> None:
         thread.join(timeout=5)
 
     assert recorded
-    assert all(r["x_client"] == "corevelos-sdk-py/1.7.0" for r in recorded)
-    assert all(r["user_agent"] == "corevelos-sdk-py/1.7.0" for r in recorded)
+    assert all(r["x_client"] == "corevelos-sdk-py/1.8.0" for r in recorded)
+    assert all(r["user_agent"] == "corevelos-sdk-py/1.8.0" for r in recorded)
     jobs_call = next(r for r in recorded if r["method"] == "GET" and r["path"].startswith("/api/v1/ci/jobs?"))
     assert "status=active" in jobs_call["path"]
     assert "repository=acme%2Fapp" in jobs_call["path"]

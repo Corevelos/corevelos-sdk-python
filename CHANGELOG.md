@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 (2026-12-26)
+
+- Updated `Sandbox` and `AsyncSandbox` SSH access methods for direct SSH over WebSocket to guest `sshd` through CubeProxy: `create_ssh_token` now returns a one-time OpenSSH `privateKey` plus `host`, `port`, `username`, `proxyCommand`, and `command` (no bearer `token`); `create_ssh_key` returns `proxyCommand` and `command`; list responses include optional `sshAccess` (`domain`, `wsPort`, `publicPort`, `username`, `proxyCommand`) alongside the legacy optional `gateway`. Revoking a grant removes the injected key from the guest's `/root/.ssh/authorized_keys`.
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-sdk-py/1.8.0`.
+- Updated README SSH documentation and tests for the direct WebSocket SSH contract.
+
 ## 1.7.0 (2026-12-26)
 
 - Added `Ci` (exported from `corevelos`) for the CI runner surface (`/api/v1/ci`): `overview`, `list_jobs`, `get_job`, `logs`, `get_public_repos`, `update_public_repos`, `connect_github`, and `disconnect_github`. Reads work with a `cv_` API key; `update_public_repos`, `connect_github`, and `disconnect_github` are session-only and raise `CorevelosApiError` with status 403 for API-key callers.
