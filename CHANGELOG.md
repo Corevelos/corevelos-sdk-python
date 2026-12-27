@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.10.0 (2026-12-27)
+
+### Added
+
+- `Sandbox.get_ssh_audit()` and `AsyncSandbox.get_ssh_audit()` calling `GET /api/v1/sandboxes/{sandboxId}/ssh-audit` and validating the snapshot (username, active sessions, accepted/failed counts, recent auth events, log availability, alert threshold/triggered, checkedAt).
+- Bundled `corevelos-ssh` Agent Skill (14 skills / 27 files).
+
+### Changed
+
+- SSH docstrings/README/tests aligned with direct-WebSocket-only access: no legacy gateway, API-provided username (`root` OSS / non-root `corevelos` managed cloud), account `.ssh/authorized_keys`, optional per-sandbox `hostKey`, session-terminating revocation, expiry-only-blocks-new-logins, and paused 409 semantics.
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-sdk-py/1.10.0`.
+
 ## 1.9.1 (2026-12-26)
 
 ### Added
