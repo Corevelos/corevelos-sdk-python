@@ -157,7 +157,7 @@ session.close()
 * **Lifecycle:** `sandbox.pause()`, `sandbox.resume()`, `sandbox.refresh()`, `sandbox.resize(cpu=..., memory=...)`, `sandbox.set_timeout(...)`, `sandbox.fork()`, `sandbox.kill()`, `Sandbox.bulk_kill(...)`, `Sandbox.get_quota_summary()`, `Sandbox.list_groups()`
 * **Snapshots:** `snap = sandbox.create_snapshot(name="checkpoint", ttl_seconds=86400)`, `sandbox.rollback(snap["snapshotId"])`
 * **Preview URLs & Browser Tokens:** `sandbox.get_preview_url(3000, signed=True)`, `sandbox.create_preview_token(3000)`, `sandbox.create_scoped_token(scopes=[...])`, `sandbox.files.watch("/workspace")`
-* **SSH access (direct SSH over WebSocket):** `sandbox.create_ssh_token(...)`, `sandbox.list_ssh_tokens()`, `sandbox.revoke_ssh_token(token_id)`, `sandbox.revoke_all_ssh_tokens()`, `sandbox.create_ssh_key(public_key, label="ci")`, `sandbox.list_ssh_keys()`, `sandbox.revoke_ssh_key(key_id)`, `sandbox.revoke_all_ssh_keys()` (also on `AsyncSandbox`; see below)
+* **SSH access (direct SSH over WebSocket):** `sandbox.create_ssh_token(...)`, `sandbox.list_ssh_tokens()`, `sandbox.revoke_ssh_token(token_id)`, `sandbox.revoke_all_ssh_tokens()`, `sandbox.create_ssh_key(public_key, label="ci")`, `sandbox.list_ssh_keys()`, `sandbox.revoke_ssh_key(key_id)`, `sandbox.revoke_all_ssh_keys()`, `sandbox.get_ssh_audit()` (also on `AsyncSandbox`; see below)
 * **Observability & Cost:** `sandbox.get_metrics()`, `sandbox.get_logs()`, `sandbox.get_cost()`
 
 ### Live CPU & memory resize
@@ -190,9 +190,34 @@ The same method is available on `AsyncSandbox` as
 
 ## SSH access (direct SSH over WebSocket)
 
-SSH connects straight to the guest's `sshd` over WebSocket through CubeProxy
-(no shared raw-TCP gateway or token-as-username login). Requires a template with the SSH overlay (first-party
-`corevelos-docker`, `corevelos-opencode`, or `corevelos-codex-cli`):
+SSH connects straight to the guest's `sshd` over WebSocket through CubeProxy at
+`wss://<wsPort>-<sandboxId>.<domain>` (default `wsPort` 8081, public port 443).
+There is no SSH gateway in the API, no public port 2222, and no
+token-as-username login. Requires an SSH-ready template with the SSH overlay
+(first-party `corevelos-base`, `corevelos-docker`, `corevelos-opencode`,
+`corevelos-codex-cli`, `corevelos-swe-bench`, `corevelos-rlvr-code`,
+`corevelos-desktop-cua`, `corevelos-postgres-17`, or
+`corevelos-hosted-builder`).
+
+### Login account
+
+Use the `username` returned by the grant response — the guest account comes
+from the API. Self-hosted/OSS deployments use `root` by default; the managed
+cloud uses the non-root `corevelos` account, provisioned in the guest on the
+first SSH grant with passwordless sudo. In non-root mode root key login is
+disabled (`PermitRootLogin no`), so always connect as the returned `username`
+rather than hard-coding `root`.
+
+`create_ssh_token` returns a one-time `privateKey` (OpenSSH PEM) only once;
+save it with mode `0600`. Its public half is written to the guest account's
+`.ssh/authorized_keys` (`/root/.ssh/authorized_keys` for `root`,
+`/home/<username>/.ssh/authorized_keys` for a non-root account) with an
+`expiry-time` option and a per-grant marker. `create_ssh_key` writes a
+customer-owned public key to that same file; the matching private key never
+leaves your machine. List responses return grant metadata only and never
+private keys.
+
+### Example
 
 ```python
 from pathlib import Path
@@ -204,14 +229,15 @@ key_path = Path("/tmp/corevelos-docker-key")
 key_path.write_text(token["privateKey"])
 key_path.chmod(0o600)
 print(token["command"])  # corevelos sandbox ssh <sandboxId>
-print(token["host"], token["port"], token["username"])  # 8081-<sandboxId>.<domain> 443 root
+print(token["host"], token["port"], token["username"])  # 8081-<sandboxId>.<domain> 443 <username>
+print(token.get("hostKey"))  # ssh-ed25519 ... — pin in known_hosts when present
 print(token["proxyCommand"])  # corevelos sandbox ssh-proxy <sandboxId>
 
 key = sandbox.create_ssh_key(
     Path("~/.ssh/id_ed25519.pub").expanduser().read_text().strip(),
     label="laptop",
 )
-print(key["command"])  # ssh -i <your-private-key> -o ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>' root@<sandboxId>
+print(key["command"])  # ssh -i <your-private-key> -o ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>' <username>@<sandboxId>
 
 listing = sandbox.list_ssh_keys()
 items = listing["items"]  # metadata only; private keys are never listed
@@ -219,11 +245,69 @@ ssh_access = listing.get("sshAccess")  # domain, wsPort, publicPort, username, p
 sandbox.revoke_ssh_token(token["record"]["id"])
 ```
 
-`create_ssh_token` returns the one-time `privateKey` only once; its public half
-is injected into the guest's `/root/.ssh/authorized_keys` and expires at the
-guest with the token TTL. `create_ssh_key` injects a customer-owned public key
-into the guest's `authorized_keys`; the matching private key never leaves your
-machine. Revoking removes the injected key from the guest.
+### Host key pinning
+
+Grant responses include an optional `hostKey` (`ssh-ed25519 ...`): the
+sandbox's per-sandbox SSH host public key, rotated on the first SSH grant and
+kept across pause/resume. Pin it in `known_hosts` with
+`StrictHostKeyChecking=yes` (the `corevelos sandbox ssh` command does this
+automatically with a temporary `known_hosts`):
+
+```python
+host_key = token.get("hostKey")
+if host_key:
+    with (Path.home() / ".ssh" / "known_hosts").open("a") as known_hosts:
+        known_hosts.write(f"{sandbox.sandbox_id} {host_key}\n")
+```
+
+Older templates/APIs may omit `hostKey` (rotation is best-effort); then fall
+back to `StrictHostKeyChecking=accept-new` with a persistent `known_hosts`, as
+the CLI does, so later key changes are still rejected.
+
+### Expiry, revocation, and pause
+
+- **TTL/expiry:** `ttl_seconds` defaults to 3600 and is capped at 86400 (24 h);
+  `create_ssh_key`'s `ttl_seconds` is optional. Expiry adds an `expiry-time`
+  authorized_keys option and only blocks **new** logins; an already-open
+  session is not terminated.
+- **Revocation:** revoking a token or key removes its marked line from the
+  guest account's `.ssh/authorized_keys` and terminates the sandbox's active
+  guest `sshd` session processes (the listener stays up). Both new logins and
+  open sessions end.
+- **Pause/resume:** grant creation requires a running sandbox (`409
+  sandbox_not_running` when paused; a sandbox created with `auto_resume=True`
+  wakes first). Revoking while paused returns `409 sandbox_paused` until the
+  sandbox is resumed, so revocation never reports success while a usable key
+  remains on disk.
+
+### Audit snapshot
+
+`sandbox.get_ssh_audit()` (`await` on `AsyncSandbox`) reads
+`GET /api/v1/sandboxes/{sandboxId}/ssh-audit`. It is read-only, requires direct
+SSH access and a running sandbox (`409 sandbox_paused` while paused), and
+returns:
+
+| Field | Meaning |
+| --- | --- |
+| `sandboxId`, `username` | Sandbox id and guest login account |
+| `activeSessions` | Active guest `sshd` session processes |
+| `accepted`, `failed` | Accepted/failed SSH logins parsed from the guest `sshd` auth log tail |
+| `logAvailable` | Whether the guest auth log could be read |
+| `recent` | Up to 20 recent auth events (`event`, `user`, `fingerprint`, `source`, `reason`) |
+| `alert` | `threshold` (default 5 failed logins, `SSH_ACCESS_AUTH_FAILURE_ALERT_THRESHOLD`) and `triggered` when `failed >= threshold` |
+| `checkedAt` | ISO-8601 snapshot timestamp |
+
+```python
+audit = sandbox.get_ssh_audit()
+print(audit["username"], audit["activeSessions"], audit["failed"])
+if audit["alert"]["triggered"]:
+    print(f"failed logins >= {audit['alert']['threshold']}")
+sandbox.revoke_all_ssh_keys()  # also terminates active guest sshd sessions
+```
+
+`recent[].source` is the source address observed by the guest `sshd` (the
+guest loopback bridge in the direct-WSS topology). The audit exposes only
+session/auth metadata, never SSH session contents or private keys.
 
 ## Platform & Account Surfaces
 

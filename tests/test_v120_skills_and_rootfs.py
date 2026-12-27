@@ -18,6 +18,7 @@ EXPECTED_SKILLS = [
     "corevelos-networking",
     "corevelos-runtime",
     "corevelos-self-hosting",
+    "corevelos-ssh",
     "corevelos-state",
     "corevelos-templates",
 ]

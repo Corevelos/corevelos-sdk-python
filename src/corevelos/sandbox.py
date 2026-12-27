@@ -736,7 +736,7 @@ class Sandbox:
             body=body,
         )
 
-    # ── SSH access (direct SSH over WebSocket) ────────────────────────────────
+    # ── SSH access (direct SSH over WebSocket only) ───────────────────────────
 
     def create_ssh_token(
         self,
@@ -744,17 +744,33 @@ class Sandbox:
         label: Optional[str] = None,
         ttl_seconds: int = 3600,
     ) -> dict[str, Any]:
-        """Mint a short-lived SSH token for direct SSH to this sandbox.
+        """Mint a short-lived SSH key grant for direct SSH to this sandbox.
 
-        The returned ``privateKey`` is a one-time OpenSSH private key (PEM)
-        whose public half is injected into the guest's
-        ``/root/.ssh/authorized_keys`` and expires with the token TTL at the
-        guest. Save it locally with ``0o600`` permissions because it is never
-        returned again. The response also carries ``host``
-        (``8081-<sandboxId>.<domain>``), ``port`` (443), ``username``
-        (``root``), optional ``hostKey`` (per-sandbox SSH host public key returned on first grant; pin it in ``known_hosts``), ``proxyCommand``, and a ready-to-run ``command``
-        (``corevelos sandbox ssh <sandboxId>``) for direct SSH over WebSocket
-        through CubeProxy.
+        Direct SSH-over-WebSocket through CubeProxy is the only SSH access
+        path: there is no SSH gateway, no public port 2222, and no
+        token-as-username login. The returned ``privateKey`` is a one-time
+        OpenSSH private key (PEM) whose public half is written to the guest
+        account's ``.ssh/authorized_keys`` with an ``expiry-time`` option and a
+        per-grant marker; save it locally with ``0o600`` permissions because it
+        is never returned again.
+
+        The login account is the ``username`` returned by the API: ``root`` on
+        self-hosted/OSS deployments, or a non-root account (``corevelos`` on
+        the managed cloud) provisioned in the guest on the first grant with
+        passwordless sudo. Root key login is disabled in non-root mode, so
+        always connect as the returned ``username``. The response also carries
+        ``host`` (``8081-<sandboxId>.<domain>``), ``port`` (443), optional
+        ``hostKey`` (the per-sandbox SSH host public key, rotated on the first
+        grant; pin it in ``known_hosts``), ``proxyCommand``, and a ready-to-run
+        ``command`` (``corevelos sandbox ssh <sandboxId>``) for direct SSH over
+        WebSocket through CubeProxy.
+
+        ``ttl_seconds`` defaults to 3600 (max 86400). Grant expiry only blocks
+        new logins; it does not terminate an already-open session. Creation
+        requires a running sandbox: a paused sandbox without auto-resume
+        raises ``CorevelosApiError`` with status 409 (``sandbox_not_running``),
+        and a deployment without SSH access raises 503
+        (``ssh_access_unavailable``).
         """
         body: dict[str, Any] = {"ttlSeconds": ttl_seconds}
         if label is not None:
@@ -777,10 +793,9 @@ class Sandbox:
     def list_ssh_tokens(self) -> dict[str, Any]:
         """List SSH token grants for this sandbox (metadata only).
 
-        Returns ``items`` plus ``sshAccess`` (``domain``, ``wsPort``,
-        ``publicPort``, ``username``, ``proxyCommand``) when SSH access is
-        enabled on the deployment. A legacy ``gateway`` field may be present
-        on older deployments. Private keys are never listed.
+        Returns ``items`` plus optional ``sshAccess`` (``domain``, ``wsPort``,
+        ``publicPort``, ``username``, ``proxyCommand``) when direct SSH access
+        is enabled on the deployment. Private keys are never listed.
         """
         return self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-tokens"),
@@ -790,9 +805,12 @@ class Sandbox:
     def revoke_ssh_token(self, token_id: str) -> dict[str, Any]:
         """Revoke one SSH token grant by id.
 
-        Revocation removes the injected public key from the guest's
-        ``/root/.ssh/authorized_keys``: existing connections are not cut
-        mid-stream, and new logins with that key fail.
+        Revocation removes this grant's marked public key from the guest
+        account's ``.ssh/authorized_keys`` and terminates the sandbox's active
+        guest ``sshd`` session processes (the listener stays up), so both new
+        logins and open sessions end. A paused sandbox returns
+        ``CorevelosApiError`` with status 409 (``sandbox_paused``) until it is
+        resumed; a gone sandbox is marked revoked without guest cleanup.
         """
         return self.client.request(
             _sandbox_path(self.sandbox_id, f"/ssh-tokens/{quote(token_id, safe='')}"),
@@ -801,7 +819,13 @@ class Sandbox:
         )
 
     def revoke_all_ssh_tokens(self) -> dict[str, Any]:
-        """Revoke every SSH token grant for this sandbox and remove their injected public keys from the guest."""
+        """Revoke every SSH token grant for this sandbox.
+
+        Removes all token-grant key markers from the guest account's
+        ``.ssh/authorized_keys`` and terminates the sandbox's active guest
+        ``sshd`` sessions. A paused sandbox returns ``CorevelosApiError`` with
+        status 409 (``sandbox_paused``) until it is resumed.
+        """
         return self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-tokens"),
             required=("revoked",),
@@ -817,14 +841,24 @@ class Sandbox:
     ) -> dict[str, Any]:
         """Authorize a customer-owned OpenSSH public key for direct SSH to this sandbox.
 
-        The public key is injected into the guest's
-        ``/root/.ssh/authorized_keys``; connect as ``root`` to
-        ``8081-<sandboxId>.<domain>`` on port 443 using the returned
-        ``proxyCommand`` and ``command`` (``ssh -i <your-private-key> -o
-        ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>'
-        root@<sandboxId>``) through CubeProxy. The matching private key never
-        leaves your machine. Returns ``record``, ``host``, ``port``,
-        ``username``, ``proxyCommand``, and ``command``.
+        The public key is written to the guest account's
+        ``.ssh/authorized_keys`` as a marked line; the matching private key
+        never leaves your machine. Connect as the returned ``username``
+        (``root`` on self-hosted/OSS deployments, or the non-root managed-cloud
+        account such as ``corevelos``, provisioned on first grant with
+        passwordless sudo; root key login is disabled in non-root mode) to
+        ``host`` (``8081-<sandboxId>.<domain>``) on ``port`` (443), using the
+        returned ``proxyCommand`` and ``command`` over WebSocket through
+        CubeProxy. When present, ``hostKey`` is the sandbox's per-sandbox SSH
+        host public key (rotated on the first grant); pin it in ``known_hosts``.
+        Returns ``record``, ``host``, ``port``, ``username``, optional
+        ``hostKey``, ``proxyCommand``, and ``command``.
+
+        ``ttl_seconds`` is optional (60–86400); expiry only blocks new logins
+        and never terminates an open session. Creation requires a running
+        sandbox (409 ``sandbox_not_running`` when paused without
+        auto-resume); a deployment without SSH access raises 503
+        (``ssh_access_unavailable``).
         """
         body: dict[str, Any] = {"publicKey": public_key}
         if label is not None:
@@ -841,10 +875,9 @@ class Sandbox:
     def list_ssh_keys(self) -> dict[str, Any]:
         """List authorized OpenSSH public key grants for this sandbox (metadata only).
 
-        Returns ``items`` plus ``sshAccess`` (``domain``, ``wsPort``,
-        ``publicPort``, ``username``, ``proxyCommand``) when SSH access is
-        enabled on the deployment. A legacy ``gateway`` field may be present
-        on older deployments. Private keys are never listed.
+        Returns ``items`` plus optional ``sshAccess`` (``domain``, ``wsPort``,
+        ``publicPort``, ``username``, ``proxyCommand``) when direct SSH access
+        is enabled on the deployment. Private keys are never listed.
         """
         return self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-keys"),
@@ -852,7 +885,15 @@ class Sandbox:
         )
 
     def revoke_ssh_key(self, key_id: str) -> dict[str, Any]:
-        """Revoke one authorized OpenSSH public key by id and remove it from the guest's ``authorized_keys``."""
+        """Revoke one authorized OpenSSH public key by id.
+
+        Removes this key grant's marker from the guest account's
+        ``.ssh/authorized_keys`` and terminates the sandbox's active guest
+        ``sshd`` session processes (the listener stays up), so both new logins
+        and open sessions end. A paused sandbox returns ``CorevelosApiError``
+        with status 409 (``sandbox_paused``) until it is resumed; a gone
+        sandbox is marked revoked without guest cleanup.
+        """
         return self.client.request(
             _sandbox_path(self.sandbox_id, f"/ssh-keys/{quote(key_id, safe='')}"),
             required=("revoked",),
@@ -860,11 +901,56 @@ class Sandbox:
         )
 
     def revoke_all_ssh_keys(self) -> dict[str, Any]:
-        """Revoke every authorized OpenSSH public key for this sandbox and remove them from the guest's ``authorized_keys``."""
+        """Revoke every authorized OpenSSH public key for this sandbox.
+
+        Removes all key-grant markers from the guest account's
+        ``.ssh/authorized_keys`` and terminates the sandbox's active guest
+        ``sshd`` sessions. A paused sandbox returns ``CorevelosApiError`` with
+        status 409 (``sandbox_paused``) until it is resumed.
+        """
         return self.client.request(
             _sandbox_path(self.sandbox_id, "/ssh-keys"),
             required=("revoked",),
             method="DELETE",
+        )
+
+    def get_ssh_audit(self) -> dict[str, Any]:
+        """Read the SSH session and authentication audit snapshot for this sandbox.
+
+        Calls ``GET /api/v1/sandboxes/{sandboxId}/ssh-audit``. The snapshot is
+        read-only and requires direct SSH access (503
+        ``ssh_access_unavailable`` when disabled) and a running sandbox: a
+        paused sandbox raises ``CorevelosApiError`` with status 409
+        (``sandbox_paused``) until resumed.
+
+        Returns the parsed snapshot exactly as the API sends it: ``sandboxId``;
+        ``username`` (the guest login account); ``activeSessions`` (active
+        guest ``sshd`` session processes); ``accepted`` and ``failed`` (login
+        counts from the guest ``sshd`` auth log tail); ``logAvailable``
+        (whether that log was readable); ``recent`` (up to 20 recent events,
+        each with ``event`` = ``accepted``/``failed``, ``user``,
+        ``fingerprint``, ``source``, and ``reason``); ``alert`` (``threshold``
+        — default 5 failed logins, configured by
+        ``SSH_ACCESS_AUTH_FAILURE_ALERT_THRESHOLD`` — and ``triggered`` when
+        ``failed >= threshold``); and ``checkedAt`` (ISO-8601 timestamp).
+
+        ``source`` is the address observed by the guest ``sshd`` (the guest
+        loopback bridge in the direct-WSS topology). The audit exposes only
+        session/auth metadata, never SSH payloads or private keys.
+        """
+        return self.client.request(
+            _sandbox_path(self.sandbox_id, "/ssh-audit"),
+            required=(
+                "sandboxId",
+                "username",
+                "activeSessions",
+                "accepted",
+                "failed",
+                "logAvailable",
+                "recent",
+                "alert",
+                "checkedAt",
+            ),
         )
 
     def get_preview_url(

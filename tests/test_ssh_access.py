@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from corevelos import AsyncCorevelosClient, AsyncSandbox, CorevelosClient, CorevelosContractError, Sandbox
+from corevelos import (
+    AsyncCorevelosClient,
+    AsyncSandbox,
+    CorevelosApiError,
+    CorevelosClient,
+    CorevelosContractError,
+    Sandbox,
+)
 
 _NOW = "2026-12-26T00:00:00.000Z"
 _PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@example.test"
@@ -19,13 +26,41 @@ _PRIVATE_KEY_PEM = (
     "-----END OPENSSH PRIVATE KEY-----\n"
 )
 _HOST = "8081-sbx-1.ssh.corevelos.test"
+_USERNAME = "corevelos"
+_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestHostKey"
 _PROXY_COMMAND = "corevelos sandbox ssh-proxy sbx/1"
 _SSH_ACCESS = {
     "domain": "ssh.corevelos.test",
     "wsPort": 8081,
     "publicPort": 443,
-    "username": "root",
+    "username": _USERNAME,
     "proxyCommand": _PROXY_COMMAND,
+}
+_AUDIT: dict[str, Any] = {
+    "sandboxId": "sbx/1",
+    "username": _USERNAME,
+    "activeSessions": 2,
+    "accepted": 3,
+    "failed": 6,
+    "logAvailable": True,
+    "recent": [
+        {
+            "event": "accepted",
+            "user": _USERNAME,
+            "fingerprint": "SHA256:testfingerprint",
+            "source": "127.0.0.1",
+            "reason": "publickey",
+        },
+        {
+            "event": "failed",
+            "user": "root",
+            "fingerprint": None,
+            "source": "127.0.0.1",
+            "reason": "invalid-user-publickey",
+        },
+    ],
+    "alert": {"threshold": 5, "triggered": True},
+    "checkedAt": _NOW,
 }
 
 
@@ -45,8 +80,21 @@ def _record(label: Any, ttl_seconds: Any, *, key: bool = False) -> dict[str, Any
     return record
 
 
-def _start_ssh_mock_server():
+def _start_ssh_mock_server(
+    *,
+    audit_error: tuple[int, dict[str, Any]] | None = None,
+    audit_payload: dict[str, Any] | None = None,
+    grant_username: str = _USERNAME,
+    include_host_key: bool = True,
+):
     recorded: list[tuple[str, str, dict[str, Any] | None]] = []
+    grant_fields: dict[str, Any] = {
+        "host": _HOST,
+        "port": 443,
+        "username": grant_username,
+    }
+    if include_host_key:
+        grant_fields["hostKey"] = _HOST_KEY
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args: Any) -> None:
@@ -79,9 +127,7 @@ def _start_ssh_mock_server():
                     {
                         "record": _record(label, ttl_seconds),
                         "privateKey": _PRIVATE_KEY_PEM,
-                        "host": _HOST,
-                        "port": 443,
-                        "username": "root",
+                        **grant_fields,
                         "proxyCommand": _PROXY_COMMAND,
                         "command": "corevelos sandbox ssh sbx/1",
                     },
@@ -110,13 +156,11 @@ def _start_ssh_mock_server():
                     201,
                     {
                         "record": _record(label, ttl_seconds, key=True),
-                        "host": _HOST,
-                        "port": 443,
-                        "username": "root",
+                        **grant_fields,
                         "proxyCommand": _PROXY_COMMAND,
                         "command": (
                             "ssh -i ~/.ssh/id_ed25519 -o "
-                            f"ProxyCommand='{_PROXY_COMMAND}' root@sbx/1"
+                            f"ProxyCommand='{_PROXY_COMMAND}' {grant_username}@sbx/1"
                         ),
                     },
                 )
@@ -137,6 +181,13 @@ def _start_ssh_mock_server():
                 self._send_json(200, {"revoked": True})
             elif path.endswith("/ssh-keys") and method == "DELETE":
                 self._send_json(200, {"revoked": 2})
+            elif path.endswith("/ssh-audit") and method == "GET":
+                if audit_error is not None:
+                    self._send_json(audit_error[0], audit_error[1])
+                elif audit_payload is not None:
+                    self._send_json(200, audit_payload)
+                else:
+                    self._send_json(200, _AUDIT)
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -166,7 +217,8 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
             assert minted["record"]["active"] is True
             assert minted["host"] == _HOST
             assert minted["port"] == 443
-            assert minted["username"] == "root"
+            assert minted["username"] == _USERNAME
+            assert minted["hostKey"] == _HOST_KEY
             assert minted["proxyCommand"] == _PROXY_COMMAND
             assert minted["command"] == "corevelos sandbox ssh sbx/1"
             assert recorded[-1] == (
@@ -185,7 +237,6 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
             listed = sandbox.list_ssh_tokens()
             assert listed["items"][0]["id"] == "sshtok_1"
             assert listed["sshAccess"] == _SSH_ACCESS
-            assert "gateway" not in listed
             assert recorded[-1] == ("GET", f"{base_path}/ssh-tokens", None)
 
             assert sandbox.revoke_ssh_token("tok/1") == {"revoked": True}
@@ -197,11 +248,13 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
             key = sandbox.create_ssh_key(_PUBLIC_KEY)
             assert key["record"]["fingerprint"] == "SHA256:testfingerprint"
             assert key["port"] == 443
-            assert key["username"] == "root"
+            assert key["username"] == _USERNAME
             assert key["host"] == _HOST
+            assert key["hostKey"] == _HOST_KEY
             assert key["proxyCommand"] == _PROXY_COMMAND
             assert key["command"].startswith("ssh -i ")
             assert f"ProxyCommand='{_PROXY_COMMAND}'" in key["command"]
+            assert f"{_USERNAME}@sbx/1" in key["command"]
             assert recorded[-1] == (
                 "POST",
                 f"{base_path}/ssh-keys",
@@ -218,7 +271,6 @@ def test_sync_sandbox_ssh_tokens_and_keys() -> None:
             keys = sandbox.list_ssh_keys()
             assert keys["items"][0]["fingerprint"] == "SHA256:testfingerprint"
             assert keys["sshAccess"] == _SSH_ACCESS
-            assert "gateway" not in keys
             assert recorded[-1] == ("GET", f"{base_path}/ssh-keys", None)
 
             assert sandbox.revoke_ssh_key("key/1") == {"revoked": True}
@@ -244,6 +296,8 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
             assert minted["privateKey"] == _PRIVATE_KEY_PEM
             assert "token" not in minted
             assert minted["record"]["active"] is True
+            assert minted["username"] == _USERNAME
+            assert minted["hostKey"] == _HOST_KEY
             assert minted["proxyCommand"] == _PROXY_COMMAND
             assert recorded[-1] == (
                 "POST",
@@ -261,7 +315,6 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
             listed = await sandbox.list_ssh_tokens()
             assert listed["items"][0]["id"] == "sshtok_1"
             assert listed["sshAccess"] == _SSH_ACCESS
-            assert "gateway" not in listed
             assert recorded[-1] == ("GET", f"{base_path}/ssh-tokens", None)
 
             assert await sandbox.revoke_ssh_token("tok/1") == {"revoked": True}
@@ -272,9 +325,11 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
 
             key = await sandbox.create_ssh_key(_PUBLIC_KEY)
             assert key["record"]["fingerprint"] == "SHA256:testfingerprint"
-            assert key["username"] == "root"
+            assert key["username"] == _USERNAME
+            assert key["hostKey"] == _HOST_KEY
             assert key["proxyCommand"] == _PROXY_COMMAND
             assert key["command"].startswith("ssh -i ")
+            assert f"{_USERNAME}@sbx/1" in key["command"]
             assert recorded[-1] == (
                 "POST",
                 f"{base_path}/ssh-keys",
@@ -291,7 +346,6 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
             keys = await sandbox.list_ssh_keys()
             assert keys["items"][0]["fingerprint"] == "SHA256:testfingerprint"
             assert keys["sshAccess"] == _SSH_ACCESS
-            assert "gateway" not in keys
             assert recorded[-1] == ("GET", f"{base_path}/ssh-keys", None)
 
             assert await sandbox.revoke_ssh_key("key/1") == {"revoked": True}
@@ -308,7 +362,7 @@ def test_async_sandbox_ssh_tokens_and_keys() -> None:
 
 
 def test_ssh_responses_require_direct_wss_contract_fields() -> None:
-    """Legacy token/gateway response shapes must fail the new required fields."""
+    """Legacy token-as-username response shapes fail the direct-WSS fields."""
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args: Any) -> None:
             pass
@@ -363,6 +417,167 @@ def test_ssh_responses_require_direct_wss_contract_fields() -> None:
                 sandbox.create_ssh_key(_PUBLIC_KEY)
             assert "proxyCommand" in key_error.value.missing
             assert "command" in key_error.value.missing
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_sync_sandbox_ssh_grant_without_host_key_uses_root_username() -> None:
+    """Older APIs/templates may omit hostKey; OSS root mode reports username 'root'."""
+    server, thread, recorded = _start_ssh_mock_server(
+        grant_username="root",
+        include_host_key=False,
+    )
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    base_path = "/api/v1/sandboxes/sbx%2F1"
+    try:
+        with CorevelosClient(base_url, "cv_test_token") as client:
+            sandbox = Sandbox("sbx/1", client)
+
+            minted = sandbox.create_ssh_token()
+            assert minted["username"] == "root"
+            assert "hostKey" not in minted
+            assert minted["proxyCommand"] == _PROXY_COMMAND
+            assert recorded[-1][0:2] == ("POST", f"{base_path}/ssh-tokens")
+
+            key = sandbox.create_ssh_key(_PUBLIC_KEY)
+            assert key["username"] == "root"
+            assert "hostKey" not in key
+            assert "root@sbx/1" in key["command"]
+            assert recorded[-1][0:2] == ("POST", f"{base_path}/ssh-keys")
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_sync_sandbox_ssh_audit() -> None:
+    server, thread, recorded = _start_ssh_mock_server()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    base_path = "/api/v1/sandboxes/sbx%2F1"
+    try:
+        with CorevelosClient(base_url, "cv_test_token") as client:
+            sandbox = Sandbox("sbx/1", client)
+
+            audit = sandbox.get_ssh_audit()
+            assert audit == _AUDIT
+            assert audit["activeSessions"] == 2
+            assert audit["accepted"] == 3
+            assert audit["failed"] == 6
+            assert audit["logAvailable"] is True
+            assert audit["recent"][0]["event"] == "accepted"
+            assert audit["recent"][1]["event"] == "failed"
+            assert audit["alert"] == {"threshold": 5, "triggered": True}
+            assert audit["checkedAt"] == _NOW
+            assert recorded[-1] == ("GET", f"{base_path}/ssh-audit", None)
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_sync_sandbox_ssh_audit_error_propagation() -> None:
+    server, thread, recorded = _start_ssh_mock_server(
+        audit_error=(
+            409,
+            {
+                "error": {
+                    "code": "sandbox_paused",
+                    "message": "Resume the sandbox before reading its SSH audit.",
+                }
+            },
+        )
+    )
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    base_path = "/api/v1/sandboxes/sbx%2F1"
+    try:
+        with CorevelosClient(base_url, "cv_test_token") as client:
+            sandbox = Sandbox("sbx/1", client)
+
+            with pytest.raises(CorevelosApiError) as paused:
+                sandbox.get_ssh_audit()
+            assert paused.value.status == 409
+            assert paused.value.code == "sandbox_paused"
+            assert recorded[-1] == ("GET", f"{base_path}/ssh-audit", None)
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_async_sandbox_ssh_audit() -> None:
+    server, thread, recorded = _start_ssh_mock_server()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    base_path = "/api/v1/sandboxes/sbx%2F1"
+
+    async def run() -> None:
+        async with AsyncCorevelosClient(base_url, "cv_test_token") as client:
+            sandbox = AsyncSandbox("sbx/1", client)
+
+            audit = await sandbox.get_ssh_audit()
+            assert audit == _AUDIT
+            assert audit["alert"] == {"threshold": 5, "triggered": True}
+            assert audit["recent"][1] == {
+                "event": "failed",
+                "user": "root",
+                "fingerprint": None,
+                "source": "127.0.0.1",
+                "reason": "invalid-user-publickey",
+            }
+            assert recorded[-1] == ("GET", f"{base_path}/ssh-audit", None)
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_async_sandbox_ssh_audit_error_propagation() -> None:
+    server, thread, recorded = _start_ssh_mock_server(
+        audit_error=(
+            409,
+            {
+                "error": {
+                    "code": "sandbox_paused",
+                    "message": "Resume the sandbox before reading its SSH audit.",
+                }
+            },
+        )
+    )
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    base_path = "/api/v1/sandboxes/sbx%2F1"
+
+    async def run() -> None:
+        async with AsyncCorevelosClient(base_url, "cv_test_token") as client:
+            sandbox = AsyncSandbox("sbx/1", client)
+
+            with pytest.raises(CorevelosApiError) as paused:
+                await sandbox.get_ssh_audit()
+            assert paused.value.status == 409
+            assert paused.value.code == "sandbox_paused"
+            assert recorded[-1] == ("GET", f"{base_path}/ssh-audit", None)
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_ssh_audit_requires_documented_fields() -> None:
+    server, thread, recorded = _start_ssh_mock_server(
+        audit_payload={"sandboxId": "sbx/1", "username": _USERNAME}
+    )
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    base_path = "/api/v1/sandboxes/sbx%2F1"
+    try:
+        with CorevelosClient(base_url, "cv_test_token") as client:
+            sandbox = Sandbox("sbx/1", client)
+
+            with pytest.raises(CorevelosContractError) as drift:
+                sandbox.get_ssh_audit()
+            assert "alert" in drift.value.missing
+            assert "checkedAt" in drift.value.missing
+            assert "recent" in drift.value.missing
+            assert recorded[-1] == ("GET", f"{base_path}/ssh-audit", None)
     finally:
         server.shutdown()
         thread.join(timeout=5)
